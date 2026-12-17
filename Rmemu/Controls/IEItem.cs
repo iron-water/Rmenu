@@ -36,7 +36,21 @@ namespace Rmemu.Controls
         public string ValueName => null;
         private string KeyName => RegistryEx.GetKeyName(RegPath);
         private string BackupPath => $@"{IEList.IEPath}\{(ItemVisible ? MeParts[1] : MeParts[0])}\{KeyName}";
-        public string[] ExtraBackupPaths => new[] { BackupPath };
+        private string extraBackupKey;
+        private string[] extraBackupPaths;
+        public string[] ExtraBackupPaths
+        {
+            get
+            {
+                string key = BackupPath;
+                if(extraBackupPaths == null || !string.Equals(extraBackupKey, key, StringComparison.Ordinal))
+                {
+                    extraBackupKey = key;
+                    extraBackupPaths = new[] { key };
+                }
+                return extraBackupPaths;
+            }
+        }
         private string MeKeyName => RegistryEx.GetKeyName(RegistryEx.GetParentPath(RegPath));
 
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]

@@ -37,7 +37,21 @@ namespace Rmemu.Controls
         public string ValueName => null;
         private string ShellPath => RegistryEx.GetParentPath(RegPath);
         private string AppPath => RegistryEx.GetParentPath(RegistryEx.GetParentPath(ShellPath));
-        public string[] ExtraBackupPaths => new[] { AppPath };
+        private string extraBackupKey;
+        private string[] extraBackupPaths;
+        public string[] ExtraBackupPaths
+        {
+            get
+            {
+                string key = AppPath;
+                if(extraBackupPaths == null || !string.Equals(extraBackupKey, key, StringComparison.Ordinal))
+                {
+                    extraBackupKey = key;
+                    extraBackupPaths = new[] { key };
+                }
+                return extraBackupPaths;
+            }
+        }
         private bool NameEquals => RegistryEx.GetKeyName(AppPath).Equals(Path.GetFileName(ItemFilePath), StringComparison.OrdinalIgnoreCase);
         private Icon ItemIcon
         {

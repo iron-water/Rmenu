@@ -28,12 +28,13 @@ namespace Rmemu
         }
 
 
-        private Control[] MainControls => new Control[]
+        private Control[] mainControls;
+        private Control[] MainControls => mainControls ?? (mainControls = new Control[]
         {
             shellList, shellNewList, sendToList, openWithList, winXList,
             enhanceMenusList, detailedEditList, guidBlockedList, iEList,
             appSettingBox, languagesBox, dictionariesBox, aboutMeBox
-        };
+        });
 
         readonly ShellList shellList = new ShellList();
         readonly ShellNewList shellNewList = new ShellNewList();

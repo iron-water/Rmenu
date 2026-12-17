@@ -70,7 +70,21 @@ namespace Rmemu.Controls
         public string Extension => RegPath.Split('\\')[1];
         private string SnKeyName => RegistryEx.GetKeyName(RegPath);
         private string BackupPath => $@"{RegistryEx.GetParentPath(RegPath)}\{(ItemVisible ? SnParts[1] : SnParts[0])}";
-        public string[] ExtraBackupPaths => new[] { BackupPath };
+        private string extraBackupKey;
+        private string[] extraBackupPaths;
+        public string[] ExtraBackupPaths
+        {
+            get
+            {
+                string key = BackupPath;
+                if(extraBackupPaths == null || !string.Equals(extraBackupKey, key, StringComparison.Ordinal))
+                {
+                    extraBackupKey = key;
+                    extraBackupPaths = new[] { key };
+                }
+                return extraBackupPaths;
+            }
+        }
         private string OpenMode => FileExtension.GetOpenMode(Extension);//关联打开方式
         private string OpenModePath => $@"{RegistryEx.CLASSES_ROOT}\{OpenMode}";//关联打开方式注册表路径
         private string DefaultOpenMode => Registry.GetValue($@"{RegistryEx.CLASSES_ROOT}\{Extension}", "", null)?.ToString();//HKCR默认值打开方式

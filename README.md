@@ -1,10 +1,10 @@
 # Rmemu
 
-Windows 右键菜单管理工具。使用 .NET 10 Windows Forms，提供 Fluent 风格的任务导航、浅色 / 深色 / 跟随系统主题、搜索筛选、菜单来源面板、持久化启停记录与可撤销的写入、Windows 11 现代扩展诊断，以及面向篡改的「守护」。
+Windows 右键菜单管理工具。使用 .NET 11 Windows Forms，提供 Fluent 风格的任务导航、浅色 / 深色 / 跟随系统主题、搜索筛选、菜单来源面板、持久化启停记录与可撤销的写入、Windows 11 现代扩展诊断，以及面向篡改的「守护」。
 
 ## 运行与构建
 
-支持 Windows 10 / 11。开发需要 .NET 10 SDK；框架依赖版本运行需要 .NET 10 Desktop Runtime。旧版 Windows 与 .NET Framework 不在运行目标之内。
+支持 Windows 10 / 11。开发需要 .NET 11 SDK；框架依赖版本运行需要 .NET 11 Desktop Runtime。旧版 Windows 与 .NET Framework 不在运行目标之内。
 
 ```powershell
 dotnet build Rmemu.sln -c Release
