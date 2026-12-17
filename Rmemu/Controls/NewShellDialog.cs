@@ -160,6 +160,9 @@ namespace Rmemu.Controls
             {
                 //标准权限下写不进 HKLM，新增项自动落到当前用户（HKCU\Software\Classes）。
                 string targetPath = RegistryScope.WritableClassesTarget(ShellPath, out bool perUser);
+                // 整个建项过程（建项键 + 建 command 子键）在同一个防劫持放行作用域里，
+                // 否则“建项键”打开后已经重新上锁，后续 CreateSubKey 会被自己的锁拒掉。
+                using(GuardLocks.WriteScope(new[] { targetPath }))
                 using(var shellKey = RegistryEx.GetRegistryKey(targetPath, true, true))
                 {
                     string keyName = "Item";

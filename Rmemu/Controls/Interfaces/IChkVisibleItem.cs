@@ -81,7 +81,13 @@ namespace Rmemu.Controls.Interfaces
                     out bool actual, out string error);
                 SetCheckedSilently(actual);
                 Synchronize();
-                if(!success) AppMessageBox.Show(error);
+                if(!success)
+                {
+                    // 系统级（HKLM）菜单项标准权限改不了：直接给“以管理员身份重新打开”的一键选择。
+                    if(ChangeHistory.LastFailureNeedsAdmin && !ChangeHistory.IsElevated)
+                        PromptElevation(AppString.W("ElevateAdminPrompt"));
+                    else AppMessageBox.Show(error);
+                }
             }
             catch(Exception ex)
             {
@@ -92,6 +98,13 @@ namespace Rmemu.Controls.Interfaces
             {
                 changing = false;
             }
+        }
+
+        internal static void PromptElevation(string prompt)
+        {
+            if(AppMessageBox.Show(prompt, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try { SingleInstance.Restart(elevated: true); }
+            catch(System.ComponentModel.Win32Exception ex) { AppMessageBox.Show(ex.NativeErrorCode == 1223 ? AppString.W("ElevationCancelled") : ex.Message); }
         }
 
         private void UpdateDescription()

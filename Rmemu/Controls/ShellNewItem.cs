@@ -154,7 +154,7 @@ namespace Rmemu.Controls
             set
             {
                 RegistryEx.DeleteValue(RegPath, "MenuText");
-                Registry.SetValue(DefaultOpenModePath, "FriendlyTypeName", value);
+                RegistryEx.SetValue(DefaultOpenModePath, "FriendlyTypeName", value);
                 this.Text = ResourceString.GetDirectString(value);
             }
         }
@@ -170,7 +170,7 @@ namespace Rmemu.Controls
                 if(!value.IsNullOrWhiteSpace()) return value;
                 return ItemFilePath;
             }
-            set => Registry.SetValue(RegPath, "IconPath", value);
+            set => RegistryEx.SetValue(RegPath, "IconPath", value);
         }
 
         public Icon ItemIcon
@@ -197,7 +197,7 @@ namespace Rmemu.Controls
         private object InitialData
         {
             get => Registry.GetValue(RegPath, "Data", null);
-            set => Registry.SetValue(RegPath, "Data", value);
+            set => RegistryEx.SetValue(RegPath, "Data", value);
         }
 
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -215,7 +215,7 @@ namespace Rmemu.Controls
                 }
                 else
                 {
-                    Registry.SetValue(RegPath, "Command", value);
+                    RegistryEx.SetValue(RegPath, "Command", value);
                 }
             }
         }
@@ -232,7 +232,7 @@ namespace Rmemu.Controls
             {
                 if(value)
                 {
-                    Registry.SetValue($@"{RegPath}\Config", "BeforeSeparator", "");
+                    RegistryEx.SetValue($@"{RegPath}\Config", "BeforeSeparator", "");
                 }
                 else
                 {

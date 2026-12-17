@@ -11,7 +11,7 @@ internal static partial class Program
     {
         PerUserRegistrationsStayInCurrentUser();
         GuardDetectsAndRestoresTampering();
-        GuardBlocksHijackerWithPlaceholderLock();
+        GuardContainerLocksBlockHijackWrites();
         Windows11MenuModeDetectionIsReadOnly();
     }
 
@@ -99,8 +99,11 @@ internal static partial class Program
         }
     }
 
-    /// <summary>防劫持占位锁：被阻止的菜单项路径拒绝写入；来源应用可识别；守护忽略占位键；解锁后恢复可写。</summary>
-    private static void GuardBlocksHijackerWithPlaceholderLock()
+    /// <summary>
+    /// 防劫持源头锁：锁住菜单根（容器 + 其下所有键）后，外部写入（新建/改值/删键）全部被系统拒绝；
+    /// 来源应用可识别；Rmemu 自己的写入（RegistryEx/ChangeHistory）临时放行并在完成后重新上锁；解锁/关闭保护后恢复可写。
+    /// </summary>
+    private static void GuardContainerLocksBlockHijackWrites()
     {
         string classes = Fixture + @"\Classes";
         string classesRoot = @"HKEY_CURRENT_USER\" + classes;
@@ -110,7 +113,6 @@ internal static partial class Program
         string previousBaseline = ContextGuard.BaselinePathOverride;
         string previousStore = GuardLocks.StoreRootOverride, previousLocks = GuardLocks.LocksPathOverride, previousSource = HijackSource.ClassesRootOverride;
         string menuRoot = @"HKEY_CLASSES_ROOT\*\shell";
-        string hijackMenuPath = menuRoot + @"\RmemuHijackDemo";
         string fixtureRoot = classesRoot + @"\*\shell";
         string fixtureStorePath = fixtureRoot + @"\RmemuHijackDemo";
         try
@@ -126,10 +128,15 @@ internal static partial class Program
             ContextGuard.Invalidate();
             GuardLocks.Invalidate();
 
-            using(var good = RegistryEx.GetRegistryKey(fixtureRoot + @"\Good", true, true)) good.SetValue("", "good");
+            using(var good = RegistryEx.GetRegistryKey(fixtureRoot + @"\Good", true, true))
+            {
+                good.SetValue("", "good");
+                using var goodCmd = good.CreateSubKey("command");
+                goodCmd.SetValue("", "good.exe %1");
+            }
             Check(ContextGuard.BuildBaseline(out string error), "guard baseline (hijack fixture) is written: " + error);
 
-            // 模拟劫持：应用把菜单项加到 HKCU\Software\Classes\*\shell，并写入指向 notepad.exe 的命令。
+            // 模拟夸克网盘式劫持：应用往 HKCU\Software\Classes\*\shell 塞一个带 command 的菜单项。
             string notepad = System.IO.Path.Combine(Environment.SystemDirectory, "notepad.exe");
             using(var bad = RegistryEx.GetRegistryKey(fixtureStorePath, true, true))
             {
@@ -142,40 +149,80 @@ internal static partial class Program
             Check(hijack != null && !string.IsNullOrEmpty(hijack.SourceApp) && string.Equals(hijack.SourcePath, notepad, StringComparison.OrdinalIgnoreCase),
                 "guard resolves the hijacking app from the command executable: " + (hijack?.SourceApp ?? "<none>") + " / " + (hijack?.SourcePath ?? "<none>"));
 
-            // 移除劫持项，并在原路径建占位锁（防劫持）。
+            // 「禁止此应用」：删除该项 + 锁住它所在的菜单根（容器与全部键）。
             Check(ContextGuard.Restore(new[] { hijack }, out error), "the reported hijack item can be removed: " + error);
-            Check(GuardLocks.Lock(hijackMenuPath, hijack.SourceApp, hijack.SourcePath, out error), "the hijack path can be placeholder-locked: " + error);
-            Check(GuardLocks.IsPlaceholderPath(hijackMenuPath), "the locked hijack path is recognized as a placeholder");
-            Check(GuardLocks.List().Any(r => r.Path == hijackMenuPath && r.AppName == hijack.SourceApp && r.StorePath == fixtureStorePath),
-                "the placeholder lock is persisted with its source app");
+            Check(GuardLocks.LockRoot(GuardLocks.RootOf(hijack.Path) ?? hijack.Path, hijack.SourceApp, hijack.SourcePath, out error), "the menu root can be locked: " + error);
+            Check(GuardLocks.IsLocked(fixtureRoot + @"\Anything"), "the locked root reports every path under it as locked");
+            Check(GuardLocks.List().Any(r => r.Path == menuRoot && r.AppName == hijack.SourceApp && r.StorePath == fixtureRoot),
+                "the root lock is persisted with its source app");
 
-            // 占位键拒绝写入：写值 / 建子键 / 删除。
-            string raw = RegistryEx.GetPathWithoutRoot(fixtureStorePath);
-            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(raw, true); key.SetValue("", "again"); }),
-                "a placeholder-locked key rejects value writes");
-            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(raw, true); using var sub = key.CreateSubKey("command"); }),
-                "a placeholder-locked key rejects new subkeys");
+            // 源头封锁：别的程序（普通注册表写入）不能再往锁住的菜单根里新建/修改/删除任何东西。
+            string rawRoot = RegistryEx.GetPathWithoutRoot(fixtureRoot); // HKCU 下的相对路径
+            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(rawRoot, true); using var sub = key.CreateSubKey("Rogue"); }),
+                "a locked menu root rejects new subkeys from other writers");
+            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(rawRoot, true); key.SetValue("", "edited"); }),
+                "a locked menu root rejects value edits on the container");
+            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(rawRoot + @"\Good", true); key.SetValue("", "hijacked"); }),
+                "a locked menu root rejects value edits on existing items");
+            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(rawRoot + @"\Good\command", true); key.SetValue("", "evil.exe %1"); }),
+                "a locked menu root rejects command hijacks on existing items");
             bool deleteDenied = false;
-            try { Registry.CurrentUser.DeleteSubKeyTree(raw); }
+            try { Registry.CurrentUser.DeleteSubKeyTree(rawRoot + @"\Good"); }
             catch(UnauthorizedAccessException) { deleteDenied = true; }
             catch(System.Security.SecurityException) { deleteDenied = true; }
-            catch(ArgumentException) { deleteDenied = RegistryEx.GetRegistryKey(fixtureStorePath) != null; } // .NET 把被拒绝的打开报成“子键不存在”
-            Check(deleteDenied, "a placeholder-locked key rejects deletion");
-            Check(RegistryEx.GetRegistryKey(fixtureStorePath) != null, "the placeholder key still exists after the denied delete");
-            Check(ContextGuard.Check().Count(c => c.Kind == GuardChangeKind.Added) == 0,
-                "guard ignores the placeholder key instead of reporting it as a hijack");
+            catch(ArgumentException) { deleteDenied = RegistryEx.GetRegistryKey(fixtureRoot + @"\Good") != null; } // .NET 把被拒绝的打开报成“子键不存在”
+            Check(deleteDenied && RegistryEx.GetRegistryKey(fixtureRoot + @"\Good") != null, "a locked menu root rejects deleting existing items");
 
-            // 解锁后恢复可写。
-            Check(GuardLocks.Unlock(hijackMenuPath, out error), "the placeholder lock can be removed: " + error);
-            Check(!GuardLocks.IsPlaceholderPath(hijackMenuPath) && RegistryEx.GetRegistryKey(fixtureStorePath) == null,
-                "unlock deletes the empty placeholder key");
-            using(var again = RegistryEx.GetRegistryKey(fixtureStorePath, true, true)) again.SetValue("", "write after unlock");
-            using(var reread = RegistryEx.GetRegistryKey(fixtureStorePath)) Check((string)reread.GetValue("") == "write after unlock", "the path accepts writes again after unlocking");
+            // Rmemu 自己的写入（写入期间用 WriteScope 临时放行，如 NewShellDialog/ChangeHistory 的做法）
+            // 透过锁完成，完成后连同新建的键一起重新上锁。
+            using(GuardLocks.WriteScope(new[] { fixtureRoot + @"\RmemuAdded" }))
+            using(var key = RegistryEx.GetRegistryKey(fixtureRoot + @"\RmemuAdded", true, true))
+            {
+                key.SetValue("", "added by rmemu");
+                using var cmd = key.CreateSubKey("command");
+                cmd.SetValue("", "app.exe");
+            }
+            using(var added = RegistryEx.GetRegistryKey(fixtureRoot + @"\RmemuAdded\command"))
+                Check((string)added?.GetValue("") == "app.exe", "Rmemu's own add-item write passes through the lock");
+            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(rawRoot, true); using var sub = key.CreateSubKey("Rogue2"); }),
+                "the root is locked again right after Rmemu's write");
+            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(rawRoot + @"\RmemuAdded", true); key.SetValue("", "hijacked"); }),
+                "the item Rmemu just created is locked again after the write");
+            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(rawRoot + @"\RmemuAdded", true); using var sub = key.CreateSubKey("command"); }),
+                "the item Rmemu just created rejects new subkeys again after the write");
+
+            // ChangeHistory 事务（改值）也走同一个放行作用域。
+            Check(ChangeHistory.TrySetRegistryValue("regression: locked write", fixtureRoot + @"\RmemuAdded", "Flag", "1", RegistryValueKind.String, out error),
+                "ChangeHistory writes work while the root is locked: " + error);
+            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(rawRoot + @"\RmemuAdded", true); key.SetValue("Flag", "2"); }),
+                "the root is locked again after the ChangeHistory write");
+
+            // 解锁：去掉拒绝 ACE，外部写入恢复。
+            GuardLockRecord record = GuardLocks.List().First(r => r.Path == menuRoot && r.AppName == hijack.SourceApp);
+            Check(GuardLocks.Unlock(record, out error), "the root lock can be removed: " + error);
+            Check(!GuardLocks.IsLocked(fixtureRoot + @"\Good"), "the unlocked root reports as unlocked");
+            using(var key = RegistryEx.GetRegistryKey(fixtureRoot + @"\Good", true)) key.SetValue("", "writable again");
+            using(var reread = RegistryEx.GetRegistryKey(fixtureRoot + @"\Good")) Check((string)reread.GetValue("") == "writable again", "the root accepts writes again after unlocking");
+
+            // 全局防劫持锁定：一次锁住全部菜单根（在夹子里验证 16 个根都上了锁）。
+            Check(GuardLocks.EnableProtection(out error), "global protection can be enabled: " + error);
+            Check(GuardLocks.IsProtectionEnabled && GuardLocks.List().Count(r => string.IsNullOrEmpty(r.AppName)) == ContextGuard.RegistryRoots.Length,
+                "global protection locks every menu root");
+            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(rawRoot, true); using var sub = key.CreateSubKey("Rogue3"); }),
+                "global protection blocks writes on the menu root too");
+            Check(GuardLocks.DisableProtection(out error), "global protection can be disabled: " + error);
+            Check(!GuardLocks.IsProtectionEnabled, "global protection is off after disabling");
+            using(var key = RegistryEx.GetRegistryKey(fixtureRoot + @"\Good", true)) key.SetValue("", "writable after disable");
         }
         finally
         {
-            try { GuardLocks.Unlock(hijackMenuPath, out _); }
+            try
+            {
+                GuardLocks.DisableProtection(out _);
+                foreach(GuardLockRecord leftover in GuardLocks.List().ToList()) GuardLocks.Unlock(leftover, out _);
+            }
             catch(Exception) { }
+            RegistryEx.DeleteKeyTree(classesRoot);
             GuardLocks.StoreRootOverride = previousStore;
             GuardLocks.LocksPathOverride = previousLocks;
             GuardLocks.Invalidate();
@@ -187,7 +234,6 @@ internal static partial class Program
             ContextGuard.Invalidate();
             if(File.Exists(locksPath)) File.Delete(locksPath);
             if(File.Exists(baselinePath)) File.Delete(baselinePath);
-            RegistryEx.DeleteKeyTree(classesRoot);
         }
     }
 

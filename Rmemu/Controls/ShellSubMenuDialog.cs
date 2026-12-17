@@ -154,7 +154,7 @@ namespace Rmemu.Controls
 
             private void SaveSorting()
             {
-                Microsoft.Win32.Registry.SetValue(ParentPath, "SubCommands", string.Join(";", SubKeyNames.ToArray()));
+                RegistryEx.SetValue(ParentPath, "SubCommands", string.Join(";", SubKeyNames.ToArray()));
             }
 
             private void MoveItem(MyListItem item, bool isUp)
@@ -341,7 +341,7 @@ namespace Rmemu.Controls
                     regPath = $@"{ShellPath}\Item";
                 }
                 regPath = ObjectPath.GetNewPathWithIndex(regPath, ObjectPath.PathType.Registry);
-                Microsoft.Win32.Registry.SetValue(regPath, "CommandFlags", 0x8);
+                RegistryEx.SetValue(regPath, "CommandFlags", 0x8);
                 this.AddItem(new SeparatorItem(this, regPath));
             }
 

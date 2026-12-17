@@ -126,7 +126,7 @@ namespace Rmemu.Controls
                 }
                 foreach(string path in DropEffectPaths)
                 {
-                    Registry.SetValue(path, "DefaultDropEffect", data, RegistryValueKind.DWord);
+                    RegistryEx.SetValue(path, "DefaultDropEffect", data, RegistryValueKind.DWord);
                 }
             }
         }
@@ -159,7 +159,7 @@ namespace Rmemu.Controls
             {
                 string path = $@"{RegistryEx.CLASSES_ROOT}\{CurrentExtension}";
                 if(value == null) RegistryEx.DeleteValue(path, "PerceivedType");
-                else Registry.SetValue(path, "PerceivedType", value, RegistryValueKind.String);
+                else RegistryEx.SetValue(path, "PerceivedType", value, RegistryValueKind.String);
             }
         }
 

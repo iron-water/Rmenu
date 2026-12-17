@@ -456,6 +456,7 @@ namespace Rmemu
             {
                 guardView.AutoWatch = AppConfig.GuardAutoWatch;
                 guardView.AutoRestore = AppConfig.GuardAutoRestore;
+                guardView.ProtectionEnabled = GuardLocks.IsProtectionEnabled;
             }
             finally { syncingGuardOptions = false; }
             guardView.SetChanges(guardChanges);
@@ -490,26 +491,45 @@ namespace Rmemu
 
         private void GuardRestoreOne(GuardChange change) => GuardRestore(change == null ? null : new[] { change });
 
-        /// <summary>防劫持：先删掉应用新增的菜单项（走 ChangeHistory，可撤销），再在原路径建占位锁，以后它再也写不回来。</summary>
+        /// <summary>防劫持：先删掉应用新增的菜单项（走 ChangeHistory，可撤销），再锁住它所在的菜单根容器，
+        /// 之后该应用（以及任何普通权限程序）都不能再往这一类菜单位置里写入。</summary>
         private void GuardBlock(GuardChange change)
         {
             if(change == null) return;
             string app = string.IsNullOrEmpty(change.SourceApp) ? change.Name : change.SourceApp;
             if(!ContextGuard.Restore(new[] { change }, out string error)) { ShowFeedback(error); return; }
-            if(!GuardLocks.Lock(change.Path, change.SourceApp, change.SourcePath, out error)) ShowFeedback(error);
+            string root = GuardLocks.RootOf(change.Path) ?? change.Path;
+            if(!GuardLocks.LockRoot(root, change.SourceApp, change.SourcePath, out error)) ShowFeedback(error);
             else ShowFeedback(AppString.W("GuardBlockedDone", app));
             guardChanges = ContextGuard.Check().ToList();
             RefreshGuardView();
         }
 
-        /// <summary>解除防劫持占位锁：去掉拒绝 ACE 并删除空占位键。</summary>
+        /// <summary>解除一条防劫持锁（同一菜单根上已无其它锁时恢复可写）。</summary>
         private void GuardUnlock(GuardLockRecord record)
         {
             if(record == null) return;
-            if(!GuardLocks.Unlock(record.Path, out string error)) { ShowFeedback(error); return; }
+            if(!GuardLocks.Unlock(record, out string error)) { ShowFeedback(error); return; }
             string app = string.IsNullOrEmpty(record.AppName) ? record.Name : record.AppName;
             ShowFeedback(AppString.W("GuardUnlocked", app));
             guardChanges = ContextGuard.Check().ToList();
+            RefreshGuardView();
+        }
+
+        /// <summary>守护页「防劫持锁定」开关：在源头锁住/解锁全部每用户菜单根（注册表拒绝写入 ACL）。</summary>
+        private void GuardProtectionToggle()
+        {
+            if(syncingGuardOptions || guardView == null) return;
+            if(guardView.ProtectionEnabled)
+            {
+                if(GuardLocks.EnableProtection(out string error)) ShowFeedback(AppString.W("GuardProtectOn"));
+                else ShowFeedback(error);
+            }
+            else
+            {
+                if(GuardLocks.DisableProtection(out string error)) ShowFeedback(AppString.W("GuardProtectOff"));
+                else ShowFeedback(error);
+            }
             RefreshGuardView();
         }
 

@@ -325,6 +325,7 @@ namespace Rmemu.Methods
             actual = false;
             error = null;
             bool changed = false;
+            LastFailureNeedsAdmin = false;
             lock(Gate)
             {
                 try
@@ -391,7 +392,7 @@ namespace Rmemu.Methods
                 }
                 catch(Exception ex)
                 {
-                    error = AppString.W("VisibilityIncomplete") + ex.Message;
+                    error = AppString.W("VisibilityIncomplete") + DescribeFailure(ex);
                     try { actual = ReadVisibility(item); }
                     catch(Exception readError) { error += "\r\n" + AppString.W("RereadFailed", readError.Message); }
                 }
@@ -405,6 +406,7 @@ namespace Rmemu.Methods
             object value, RegistryValueKind kind, out string error)
         {
             bool success;
+            LastFailureNeedsAdmin = false;
             lock(Gate)
             {
                 try
@@ -423,7 +425,7 @@ namespace Rmemu.Methods
                         PlanChange(path, original, original == null && value == null ? null : desired)
                     }, out error);
                 }
-                catch(Exception ex) { success = false; error = AppString.W("ValueChangeFailed") + ex.Message; }
+                catch(Exception ex) { success = false; error = AppString.W("ValueChangeFailed") + DescribeFailure(ex); }
                 LastError = error;
             }
             if(success) Changed?.Invoke(null, EventArgs.Empty);
@@ -433,6 +435,7 @@ namespace Rmemu.Methods
         internal static bool TryMoveRegistration(string source, string destination, bool allowEmptyDestination, out string error)
         {
             bool success;
+            LastFailureNeedsAdmin = false;
             lock(Gate)
             {
                 try
@@ -453,7 +456,7 @@ namespace Rmemu.Methods
                         PlanChange(destination, existing, CloneNode(original))
                     }, out error);
                 }
-                catch(Exception ex) { success = false; error = AppString.W("MoveFailed") + ex.Message; }
+                catch(Exception ex) { success = false; error = AppString.W("MoveFailed") + DescribeFailure(ex); }
                 LastError = error;
             }
             if(success) Changed?.Invoke(null, EventArgs.Empty);
@@ -463,6 +466,7 @@ namespace Rmemu.Methods
         internal static bool TrySwapRegistrations(string first, string second, out string error)
         {
             bool success;
+            LastFailureNeedsAdmin = false;
             lock(Gate)
             {
                 try
@@ -478,7 +482,7 @@ namespace Rmemu.Methods
                         new RegistryHistoryChange { Path = second, Before = secondNode, After = CloneNode(firstNode) },
                     }, out error);
                 }
-                catch(Exception ex) { success = false; error = AppString.W("SwapFailed") + ex.Message; }
+                catch(Exception ex) { success = false; error = AppString.W("SwapFailed") + DescribeFailure(ex); }
                 LastError = error;
             }
             if(success) Changed?.Invoke(null, EventArgs.Empty);
@@ -493,6 +497,7 @@ namespace Rmemu.Methods
         {
             bool success = true;
             error = null;
+            LastFailureNeedsAdmin = false;
             lock(Gate)
             {
                 try
@@ -507,7 +512,7 @@ namespace Rmemu.Methods
                         new RegistryHistoryChange { Path = path, Before = original, After = null }
                     }, out error);
                 }
-                catch(Exception ex) { success = false; error = AppString.W("ValueChangeFailed") + ex.Message; }
+                catch(Exception ex) { success = false; error = AppString.W("ValueChangeFailed") + DescribeFailure(ex); }
                 LastError = error;
             }
             if(success) Changed?.Invoke(null, EventArgs.Empty);
@@ -519,6 +524,7 @@ namespace Rmemu.Methods
         {
             bool success;
             error = null;
+            LastFailureNeedsAdmin = false;
             if(desired == null) { error = AppString.W("ChangeRecordIncomplete"); return false; }
             lock(Gate)
             {
@@ -535,7 +541,7 @@ namespace Rmemu.Methods
                         new RegistryHistoryChange { Path = path, Before = original, After = target }
                     }, out error);
                 }
-                catch(Exception ex) { success = false; error = AppString.W("ValueChangeFailed") + ex.Message; }
+                catch(Exception ex) { success = false; error = AppString.W("ValueChangeFailed") + DescribeFailure(ex); }
                 LastError = error;
             }
             if(success) Changed?.Invoke(null, EventArgs.Empty);
@@ -550,6 +556,7 @@ namespace Rmemu.Methods
                 IsUndoable = true, View = CurrentView, RegistryChanges = changes.ToList()
             };
             error = null;
+            LastFailureNeedsAdmin = false;
             var rollback = new Stack<Action>();
             try
             {
@@ -557,9 +564,13 @@ namespace Rmemu.Methods
                 EnsureAvailable();
                 ValidateChanges(entry.RegistryChanges);
                 if(entry.RegistryChanges.All(change => Equal(change.Before, change.After))) return true;
-                Apply(entry, false, rollback);
-                if(!Matches(entry, false)) throw new IOException(AppString.W("VerifyFailed"));
-                foreach(RegistryHistoryChange change in entry.RegistryChanges) change.After = Capture(change.Path, entry.View, IsShallow(change));
+                // 改写期间临时放行被防劫持锁锁住的菜单根，事务结束后立即重新上锁。
+                using(GuardLocks.WriteScope(entry.RegistryChanges.Select(change => change.Path).Concat(new[] { target })))
+                {
+                    Apply(entry, false, rollback);
+                    if(!Matches(entry, false)) throw new IOException(AppString.W("VerifyFailed"));
+                    foreach(RegistryHistoryChange change in entry.RegistryChanges) change.After = Capture(change.Path, entry.View, IsShallow(change));
+                }
                 History.Add(entry);
                 try { Save(); }
                 catch { History.Remove(entry); throw; }
@@ -568,9 +579,26 @@ namespace Rmemu.Methods
             catch(Exception ex)
             {
                 string rollbackError = Rollback(rollback);
-                error = AppString.W("ChangeIncomplete") + ex.Message + rollbackError;
+                error = AppString.W("ChangeIncomplete") + DescribeFailure(ex) + rollbackError;
                 return false;
             }
+        }
+
+        /// <summary>最近一次失败是否因为缺少管理员权限（系统级 HKLM/HKCR 位置被拒绝访问）。</summary>
+        internal static bool LastFailureNeedsAdmin { get; private set; }
+
+        private static bool IsAccessDenied(Exception ex)
+        {
+            for(Exception current = ex; current != null; current = current.InnerException)
+                if(current is UnauthorizedAccessException || current is System.Security.SecurityException) return true;
+            return false;
+        }
+
+        /// <summary>把异常转成给用户看的说明：拒绝访问时换成“需要管理员权限”的指引（保留技术原文）。</summary>
+        private static string DescribeFailure(Exception ex)
+        {
+            LastFailureNeedsAdmin = IsAccessDenied(ex);
+            return LastFailureNeedsAdmin ? AppString.W("NeedAdminDetail", ex.Message) : ex.Message;
         }
 
         public static bool UndoLast()
@@ -584,6 +612,7 @@ namespace Rmemu.Methods
         {
             error = null;
             bool success = false;
+            LastFailureNeedsAdmin = false;
             lock(Gate)
             {
                 try
@@ -597,8 +626,11 @@ namespace Rmemu.Methods
                     var rollback = new Stack<Action>();
                     try
                     {
-                        Apply(entry, true, rollback);
-                        if(!Matches(entry, true)) throw new IOException(AppString.W("UndoVerifyFailed"));
+                        using(GuardLocks.WriteScope(entry.RegistryChanges.Select(change => change.Path)))
+                        {
+                            Apply(entry, true, rollback);
+                            if(!Matches(entry, true)) throw new IOException(AppString.W("UndoVerifyFailed"));
+                        }
                         entry.IsUndone = true;
                         Save();
                     }
@@ -610,7 +642,7 @@ namespace Rmemu.Methods
                     LastError = null;
                     success = true;
                 }
-                catch(Exception ex) { LastError = AppString.W("UndoFailed") + ex.Message; }
+                catch(Exception ex) { LastError = AppString.W("UndoFailed") + DescribeFailure(ex); }
             }
             if(success) Changed?.Invoke(null, EventArgs.Empty);
             error = LastError;
@@ -774,7 +806,28 @@ namespace Rmemu.Methods
         private static string ReadSecurity(string path, RegistryView view)
         {
             using(RegistryKey key = OpenKey(path, false, false, view))
-                return key?.GetAccessControl(SecuritySections).GetSecurityDescriptorSddlForm(SecuritySections);
+                return StripGuardAce(key?.GetAccessControl(SecuritySections).GetSecurityDescriptorSddlForm(SecuritySections));
+        }
+
+        /// <summary>
+        /// 去掉 Rmemu 防劫持锁（GuardLocks）加的那条 Everyone 拒绝 ACE 后再参与快照与比较：
+        /// 临时放行（ACE 被移走）与上锁期间读到的安全描述符必须视为相同，否则事务校验/撤销会误报“被其他操作修改”。
+        /// 我们的 ACE 只控制写入拒绝，不是用户的安全配置；其余 ACE 仍逐条比较。
+        /// </summary>
+        private static string StripGuardAce(string sddl)
+        {
+            if(string.IsNullOrEmpty(sddl) || sddl.IndexOf("WD)", StringComparison.Ordinal) < 0) return sddl;
+            try
+            {
+                var security = new RegistrySecurity();
+                security.SetSecurityDescriptorSddlForm(sddl, SecuritySections);
+                var own = security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<RegistryAccessRule>()
+                    .Where(GuardLocks.IsOwnDenyRule).ToList();
+                if(own.Count == 0) return sddl;
+                foreach(RegistryAccessRule rule in own) security.RemoveAccessRule(rule);
+                return security.GetSecurityDescriptorSddlForm(SecuritySections);
+            }
+            catch(Exception) { return sddl; }
         }
 
         private static bool EqualSecurity(string first, string second)
@@ -924,7 +977,7 @@ namespace Rmemu.Methods
         private static RegistryHistoryNode Capture(RegistryKey key, SnapshotBudget budget, int depth, bool shallow)
         {
             budget.AddKey(depth);
-            var node = new RegistryHistoryNode { SecurityDescriptor = key.GetAccessControl(SecuritySections).GetSecurityDescriptorSddlForm(SecuritySections), Shallow = shallow };
+            var node = new RegistryHistoryNode { SecurityDescriptor = StripGuardAce(key.GetAccessControl(SecuritySections).GetSecurityDescriptorSddlForm(SecuritySections)), Shallow = shallow };
             budget.AddSecurity(node.SecurityDescriptor);
             foreach(string name in key.GetValueNames().OrderBy(value => value, StringComparer.OrdinalIgnoreCase))
             {

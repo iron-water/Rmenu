@@ -359,6 +359,7 @@ namespace Rmemu
             view.RestoreOneRequested += GuardRestoreOne;
             view.BlockRequested += GuardBlock;
             view.UnlockRequested += GuardUnlock;
+            view.ProtectionChanged += GuardProtectionToggle;
             view.OptionsChanged += () =>
             {
                 if(syncingGuardOptions) return;

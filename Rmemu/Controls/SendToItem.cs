@@ -169,7 +169,7 @@ namespace Rmemu.Controls
                         {
                             string regPath = $@"{root.Name}\{guidPath}\DefaultIcon";
                             RegTrustedInstaller.TakeRegTreeOwnerShip(regPath);
-                            Registry.SetValue(regPath, "", value);
+                            RegistryEx.SetValue(regPath, "", value);
                             ExplorerRestarter.Show();
                         }
                     }

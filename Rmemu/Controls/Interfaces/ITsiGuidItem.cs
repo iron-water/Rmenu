@@ -60,7 +60,7 @@ namespace Rmemu.Controls.Interfaces
                         if(AppMessageBox.Show(AppString.Message.PromptIsOpenItem,
                             MessageBoxButtons.YesNo) != DialogResult.Yes) return;
                     }
-                    Microsoft.Win32.Registry.SetValue(path, Item.Guid.ToString("B"), string.Empty);
+                    RegistryEx.SetValue(path, Item.Guid.ToString("B"), string.Empty);
                 }
             }
             ExplorerRestarter.Show();

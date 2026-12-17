@@ -51,7 +51,7 @@ namespace Rmemu.Controls
                     }
                     else
                     {
-                        Registry.SetValue(path, Guid.ToString("B"), "");
+                        RegistryEx.SetValue(path, Guid.ToString("B"), "");
                     }
                 }
                 ExplorerRestarter.Show();

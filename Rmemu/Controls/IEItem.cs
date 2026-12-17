@@ -96,7 +96,7 @@ namespace Rmemu.Controls
             get => Registry.GetValue(RegPath, "", null)?.ToString();
             set
             {
-                Registry.SetValue(RegPath, "", value);
+                RegistryEx.SetValue(RegPath, "", value);
                 this.Image = this.ItemImage;
             }
         }

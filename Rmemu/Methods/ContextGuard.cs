@@ -136,8 +136,6 @@ namespace Rmemu.Methods
                         foreach(string name in key.GetSubKeyNames())
                         {
                             string path = root + "\\" + name;
-                            // 防劫持占位键是 Rmemu 自己建的空键，不是菜单项，不进基线。
-                            if(GuardLocks.IsPlaceholderPath(path)) continue;
                             RegistryHistoryNode snapshot = ChangeHistory.CaptureSnapshot(path);
                             if(snapshot == null) continue;
                             baseline.Entries.Add(new GuardEntry
@@ -193,8 +191,6 @@ namespace Rmemu.Methods
                     {
                         string path = root + "\\" + name;
                         if(!seen.Add(path)) continue;
-                        // 防劫持占位键：被阻止的应用路径，不作为菜单项变动报告。
-                        if(GuardLocks.IsPlaceholderPath(path)) continue;
                         string signature = QuickSignature(path);
                         if(!known.TryGetValue(path, out GuardEntry entry))
                         {
@@ -214,7 +210,6 @@ namespace Rmemu.Methods
             }
             foreach(GuardEntry entry in baseline.Entries)
             {
-                if(GuardLocks.IsPlaceholderPath(entry.Path)) continue;
                 if(seen.Contains(entry.Path)) continue;
                 changes.Add(new GuardChange
                 {

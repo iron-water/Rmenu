@@ -43,6 +43,8 @@ namespace Rmemu.Platform
             using(RegistryKey srcKey = GetRegistryKey(srcPath))
             {
                 if(srcKey == null) throw new IOException(AppString.W("SourceKeyDeletedAt", srcPath));
+                // 整个目标子树的写入在同一个放行作用域里，避免锁着的目标菜单根拒绝创建子键。
+                using(GuardLocks.WriteScope(new[] { dstPath }))
                 using(RegistryKey dstKey = GetRegistryKey(dstPath, true, true)) CopyTo(srcKey, dstKey);
             }
         }
@@ -92,6 +94,30 @@ namespace Rmemu.Platform
         /// <summary>获取不包含根项部分的注册表路径</summary>
         public static string GetPathWithoutRoot(string regPath) => regPath.Substring(regPath.IndexOf('\\') + 1);
 
+        /// <summary>写入字符串值（替代 Registry.SetValue：写之前自动临时放行被防劫持锁住的菜单根）。</summary>
+        public static void SetValue(string regPath, string valueName, string value)
+            => SetValue(regPath, valueName, value, RegistryValueKind.String);
+
+        /// <summary>写入 DWORD 值。</summary>
+        public static void SetValue(string regPath, string valueName, int value)
+            => SetValue(regPath, valueName, value, RegistryValueKind.DWord);
+
+        /// <summary>写入指定类型的值；键不存在时创建（同 Registry.SetValue 语义，但会放行防劫持锁）。</summary>
+        public static void SetValue(string regPath, string valueName, object value, RegistryValueKind kind)
+        {
+            using(RegistryKey key = GetRegistryKey(regPath, true, true)) key?.SetValue(valueName, value, kind);
+        }
+
+        /// <summary>按值类型推断写入类型（与 Registry.SetValue(name, valueName, object) 同语义）。</summary>
+        public static void SetValue(string regPath, string valueName, object value)
+        {
+            RegistryValueKind kind = value is int ? RegistryValueKind.DWord
+                : value is byte[] ? RegistryValueKind.Binary
+                : value is string[] ? RegistryValueKind.MultiString
+                : RegistryValueKind.String;
+            SetValue(regPath, valueName, value, kind);
+        }
+
         /// <summary>删除指定路径的注册表项的指定名称的键值</summary>
         /// <param name="regPath">注册表项路径</param>
         /// <param name="valueName">要删除的键值名称</param>
@@ -110,6 +136,7 @@ namespace Rmemu.Platform
             string keyName = GetKeyName(regPath);
             try
             {
+                using(GuardLocks.WriteScope(new[] { regPath }))
                 using(RegistryKey parent = GetRegistryKey(dirPath, true))
                 {
                     if(parent == null && throwOnMissingKey) throw new IOException(AppString.W("ParentKeyDeleted", dirPath));
@@ -176,8 +203,11 @@ namespace Rmemu.Platform
             GetRootAndSubRegPath(regPath, out RegistryKey root, out string keyPath);
             using(root)
             {
-                if(create) return root.CreateSubKey(keyPath, writable);
-                return root.OpenSubKey(keyPath, writable);
+                if(!writable && !create) return root.OpenSubKey(keyPath, false);
+                // 写/建子键时，如该路径落在防劫持锁（GuardLocks）里，先临时放行再打开：
+                // 句柄的访问权限在打开时确定，之后重新上锁不影响这个句柄继续写入。
+                using(GuardLocks.WriteScope(new[] { regPath }))
+                    return create ? root.CreateSubKey(keyPath, writable) : root.OpenSubKey(keyPath, writable);
             }
         }
 

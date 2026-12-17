@@ -129,7 +129,7 @@ namespace Rmemu.Controls
                 }
             }
             ShellNewLockItem.UnLock();
-            Registry.SetValue(ShellNewPath, "Classes", extensions.ToArray());
+            RegistryEx.SetValue(ShellNewPath, "Classes", extensions.ToArray(), RegistryValueKind.MultiString);
             ShellNewLockItem.Lock();
         }
 

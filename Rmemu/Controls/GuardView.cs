@@ -22,11 +22,13 @@ namespace Rmemu.Controls
         public event Action<GuardChange> RestoreOneRequested;
         public event Action<GuardChange> BlockRequested;
         public event Action<GuardLockRecord> UnlockRequested;
+        public event Action ProtectionChanged;
         public event Action OptionsChanged;
 
         private readonly Label statusLabel;
         private readonly FluentCheckBox watchCheck = new FluentCheckBox { AutoSize = true, Text = AppString.W("GuardAutoWatch") };
         private readonly FluentCheckBox restoreCheck = new FluentCheckBox { AutoSize = true, Text = AppString.W("GuardAutoRestore") };
+        private readonly FluentCheckBox protectCheck = new FluentCheckBox { AutoSize = true, Text = AppString.W("GuardProtectToggle") };
         private readonly FluentButton buildButton;
         private readonly FluentButton checkButton;
         private readonly FluentButton restoreButton;
@@ -39,7 +41,7 @@ namespace Rmemu.Controls
         {
             this.Dock = DockStyle.Fill;
             this.Name = "GuardView";
-            var header = new FluentCard { Dock = DockStyle.Top, Height = 144.DpiZoom(), Padding = new Padding(20, 14, 20, 12).DpiZoom() };
+            var header = new FluentCard { Dock = DockStyle.Top, Height = 178.DpiZoom(), Padding = new Padding(20, 14, 20, 12).DpiZoom() };
             statusLabel = new Label { Dock = DockStyle.Top, Height = 46.DpiZoom(), AutoEllipsis = true };
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 40.DpiZoom(), WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty };
             buildButton = Button(AppString.W("GuardBuild"), () => BuildBaselineRequested?.Invoke());
@@ -54,6 +56,13 @@ namespace Rmemu.Controls
             options.Controls.Add(restoreCheck);
             watchCheck.Margin = new Padding(0, 4, 24, 0).DpiZoom();
             restoreCheck.Margin = new Padding(0, 4, 0, 0).DpiZoom();
+            // 防劫持锁定：直接在源头禁止其它程序改写右键菜单（注册表 ACL）。
+            var protectionRow = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 32.DpiZoom(), WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty };
+            protectCheck.Text = AppString.W("GuardProtectToggle");
+            protectCheck.Margin = new Padding(0, 4, 0, 0).DpiZoom();
+            protectCheck.CheckedChanged += (s, e) => ProtectionChanged?.Invoke();
+            protectionRow.Controls.Add(protectCheck);
+            header.Controls.Add(protectionRow);
             header.Controls.Add(options);
             header.Controls.Add(buttons);
             header.Controls.Add(statusLabel);
@@ -101,6 +110,14 @@ namespace Rmemu.Controls
             set => restoreCheck.Checked = value;
         }
 
+        /// <summary>全局防劫持锁定开关状态。</summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public bool ProtectionEnabled
+        {
+            get => protectCheck.Checked;
+            set => protectCheck.Checked = value;
+        }
+
         /// <summary>更新头部状态行（基线时间 / 改动数量）。</summary>
         public void SetStatus(bool hasBaseline, DateTimeOffset? created, int changeCount)
         {
@@ -136,7 +153,9 @@ namespace Rmemu.Controls
             try
             {
                 foreach(Control child in locksRows.Controls.Cast<Control>().ToArray()) child.Dispose();
-                int count = locks?.Count ?? 0;
+                // 全局防劫持锁由上面的开关表示；这里只列被「禁止此应用」锁定的来源应用与对应菜单根。
+                List<GuardLockRecord> apps = locks == null ? new List<GuardLockRecord>() : locks.Where(r => !string.IsNullOrEmpty(r.AppName)).ToList();
+                int count = apps.Count;
                 if(count == 0)
                 {
                     locksHost.Visible = false;
@@ -144,7 +163,7 @@ namespace Rmemu.Controls
                     return;
                 }
                 locksTitle.Text = AppString.W("GuardBlockedTitle");
-                foreach(GuardLockRecord record in locks) locksRows.Controls.Add(BuildLockRow(record));
+                foreach(GuardLockRecord record in apps) locksRows.Controls.Add(BuildLockRow(record));
                 // 标题 30 + 每条（64 行高 + 8 间距）+ 底部留白 8，全部按当前 DPI 缩放。
                 locksHost.Height = (30 + count * 72 + 8).DpiZoom() + 10.DpiZoom();
                 locksHost.Visible = true;
@@ -191,7 +210,7 @@ namespace Rmemu.Controls
             var card = new FluentCard { Height = 64.DpiZoom(), Padding = new Padding(16, 8, 12, 8).DpiZoom(), Margin = new Padding(0, 0, 0, 8).DpiZoom() };
             string app = string.IsNullOrEmpty(record.AppName) ? AppString.W("GuardUnknownApp") : record.AppName;
             var name = new Label { Text = app, Dock = DockStyle.Top, Height = 24.DpiZoom(), AutoEllipsis = true, Font = new Font(FluentTheme.BodyFont.FontFamily, 10F, FontStyle.Bold) };
-            var path = new Label { Text = record.Path, Dock = DockStyle.Fill, AutoEllipsis = true, ForeColor = FluentTheme.Muted };
+            var path = new Label { Text = AppString.W("GuardLockedRoot", record.Path), Dock = DockStyle.Fill, AutoEllipsis = true, ForeColor = FluentTheme.Muted };
             if(!string.IsNullOrEmpty(record.AppPath)) ToolTipBox.SetToolTip(path, record.AppPath);
             var unlock = RowButton(AppString.W("GuardUnblock"), 72, false, () => UnlockRequested?.Invoke(record));
             var actions = ActionPanel(new List<FluentButton> { unlock }, 64, 16, 30);

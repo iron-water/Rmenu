@@ -81,7 +81,7 @@ namespace Rmemu.Controls
                 if(value)
                 {
                     if(!TryProtectOpenItem()) return;
-                    Registry.SetValue(RegPath, "OnlyInBrowserWindow", "");
+                    RegistryEx.SetValue(RegPath, "OnlyInBrowserWindow", "");
                 }
                 else RegistryEx.DeleteValue(RegPath, "OnlyInBrowserWindow");
             }
@@ -95,7 +95,7 @@ namespace Rmemu.Controls
                 if(value)
                 {
                     if(!TryProtectOpenItem()) return;
-                    Registry.SetValue(RegPath, "Extended", "");
+                    RegistryEx.SetValue(RegPath, "Extended", "");
                 }
                 else RegistryEx.DeleteValue(RegPath, "Extended");
             }
@@ -107,7 +107,7 @@ namespace Rmemu.Controls
             set
             {
                 if(!TryProtectOpenItem()) return;
-                if(value) Registry.SetValue(RegPath, "NoWorkingDirectory", "");
+                if(value) RegistryEx.SetValue(RegPath, "NoWorkingDirectory", "");
                 else RegistryEx.DeleteValue(RegPath, "NoWorkingDirectory");
             }
         }
@@ -118,7 +118,7 @@ namespace Rmemu.Controls
             set
             {
                 if(!TryProtectOpenItem()) return;
-                if(value) Registry.SetValue(RegPath, "NeverDefault", "");
+                if(value) RegistryEx.SetValue(RegPath, "NeverDefault", "");
                 else RegistryEx.DeleteValue(RegPath, "NeverDefault");
             }
         }
@@ -129,7 +129,7 @@ namespace Rmemu.Controls
             set
             {
                 if(!TryProtectOpenItem()) return;
-                if(value) Registry.SetValue(RegPath, "ShowAsDisabledIfHidden", "");
+                if(value) RegistryEx.SetValue(RegPath, "ShowAsDisabledIfHidden", "");
                 else RegistryEx.DeleteValue(RegPath, "ShowAsDisabledIfHidden");
                 if(value && !ItemVisible && !ChangeHistory.TryChangeVisibility(this, false, out _, out string error, true))
                     throw new IOException(error);
@@ -156,10 +156,10 @@ namespace Rmemu.Controls
                 switch(value)
                 {
                     case Positions.Top:
-                        Registry.SetValue(RegPath, "Position", "top");
+                        RegistryEx.SetValue(RegPath, "Position", "top");
                         break;
                     case Positions.Bottom:
-                        Registry.SetValue(RegPath, "Position", "bottom");
+                        RegistryEx.SetValue(RegPath, "Position", "bottom");
                         break;
                     case Positions.Default:
                         RegistryEx.DeleteValue(RegPath, "Position");
@@ -267,7 +267,7 @@ namespace Rmemu.Controls
                 }
                 else
                 {
-                    Registry.SetValue(RegPath, "MUIVerb", value);
+                    RegistryEx.SetValue(RegPath, "MUIVerb", value);
                     this.Text = ResourceString.GetDirectString(value);
                 }
             }
@@ -284,7 +284,7 @@ namespace Rmemu.Controls
             set
             {
                 if(!TryProtectOpenItem()) return;
-                Registry.SetValue(CommandPath, "", value);
+                RegistryEx.SetValue(CommandPath, "", value);
                 if(!this.HasIcon) this.Image = this.ItemIcon.ToBitmap().ToTransparent();
             }
         }
@@ -294,7 +294,7 @@ namespace Rmemu.Controls
             get => Registry.GetValue(RegPath, "HasLUAShield", null) != null;
             set
             {
-                if(value) Registry.SetValue(RegPath, "HasLUAShield", "");
+                if(value) RegistryEx.SetValue(RegPath, "HasLUAShield", "");
                 else RegistryEx.DeleteValue(RegPath, "HasLUAShield");
             }
         }
@@ -305,7 +305,7 @@ namespace Rmemu.Controls
             get => Registry.GetValue(RegPath, "Icon", null)?.ToString();
             set
             {
-                if(value != null) Registry.SetValue(RegPath, "Icon", value);
+                if(value != null) RegistryEx.SetValue(RegPath, "Icon", value);
                 else RegistryEx.DeleteValue(RegPath, "Icon");
             }
         }

@@ -60,7 +60,7 @@ namespace Rmemu.Controls
             private void AddNewItem()
             {
                 this.RegPath = $@"{IEList.IEPath}\{IEItem.MeParts[0]}\{ItemText.Replace("\\", "")}";
-                Microsoft.Win32.Registry.SetValue(RegPath, "", ItemCommand);
+                RegistryEx.SetValue(RegPath, "", ItemCommand);
             }
         }
     }

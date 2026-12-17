@@ -94,7 +94,7 @@ namespace Rmemu.Controls
             if(!defaultValue.IsNullOrWhiteSpace())
             {
                 defaultValue = Environment.ExpandEnvironmentVariables(defaultValue);
-                Registry.SetValue(regPath, "", defaultValue);
+                RegistryEx.SetValue(regPath, "", defaultValue);
             }
             else if(keyXN.Name == "Command")
             {
@@ -143,7 +143,7 @@ namespace Rmemu.Controls
                 command = fileName;
                 if(arguments != string.Empty) command += $" {arguments}";
             }
-            Registry.SetValue(regPath, "", command);
+            RegistryEx.SetValue(regPath, "", command);
         }
 
         private static string CreateCommandFile(XmlNode xe)
@@ -203,7 +203,7 @@ namespace Rmemu.Controls
                 {
                     if(!DictionarySafety.IsSafeKeyName(DefaultKeyName)) throw new InvalidDataException(AppString.W("UnsafeDictKey"));
                     string regPath = ObjectPath.GetNewPathWithIndex(this.RegPath, ObjectPath.PathType.Registry);
-                    Registry.SetValue(regPath, "", this.Guid.ToString("B"));
+                    RegistryEx.SetValue(regPath, "", this.Guid.ToString("B"));
                 }
                 else
                 {
