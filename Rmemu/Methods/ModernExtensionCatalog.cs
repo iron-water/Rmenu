@@ -9,6 +9,7 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Security.Principal;
 using System.Text;
+using System.Threading.Tasks;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -60,11 +61,37 @@ namespace Rmemu.Methods
 
         public static ModernExtensionCatalog Scan()
         {
-            var catalog = new ModernExtensionCatalog();
-            catalog.ReadPackages();
-            catalog.ReadUnpackagedCommands();
-            catalog.entries.Sort((a, b) => StringComparer.CurrentCultureIgnoreCase.Compare(a.Name, b.Name));
-            return catalog;
+            // 扫描 169+ 个包（注册表枚举 + 读取/解析每个 AppxManifest.xml + 资源字符串）耗时 0.5–0.8s，
+            // 结果在整个进程内缓存；Prewarm 在启动后后台预热，切页时直接命中缓存。
+            lock(cacheGate)
+            {
+                if(cached != null) return cached;
+                var catalog = new ModernExtensionCatalog();
+                catalog.ReadPackages();
+                catalog.ReadUnpackagedCommands();
+                catalog.entries.Sort((a, b) => StringComparer.CurrentCultureIgnoreCase.Compare(a.Name, b.Name));
+                cached = catalog;
+                return catalog;
+            }
+        }
+
+        private static readonly object cacheGate = new object();
+        private static ModernExtensionCatalog cached;
+
+        /// <summary>丢弃缓存（用户手动刷新时调用）。</summary>
+        public static void Invalidate()
+        {
+            lock(cacheGate) cached = null;
+        }
+
+        /// <summary>后台预制缓存；失败无害（下次 Scan 会重试）。</summary>
+        public static void Prewarm()
+        {
+            Task.Run(() =>
+            {
+                try { Scan(); }
+                catch(Exception) { /* 预热失败不报错 */ }
+            });
         }
 
         private void ReadPackages()
@@ -197,6 +224,10 @@ namespace Rmemu.Methods
             XElement root = document.Root;
             if(root == null) return;
             XNamespace foundation = root.Name.Namespace;
+            // 先看有没有文件管理器右键扩展；没有就不解析 ms-resource: 字符串（SHLoadIndirectString 很贵）。
+            List<XElement> extensions = root.Descendants().Where(e => IsDesktop(e, "Extension")
+                && (string)e.Attribute("Category") == "windows.fileExplorerContextMenus").ToList();
+            if(extensions.Count == 0) return;
             XElement identity = root.Element(foundation + "Identity");
             XElement properties = root.Element(foundation + "Properties");
             string identityName = (string)identity?.Attribute("Name");
@@ -206,8 +237,7 @@ namespace Rmemu.Methods
                 ?? identityName ?? fullName;
             // One verb is usually declared for many item types; show it once with the types merged.
             var merged = new Dictionary<string, ModernExtensionEntry>(StringComparer.OrdinalIgnoreCase);
-            foreach(XElement extension in root.Descendants().Where(e => IsDesktop(e, "Extension")
-                && (string)e.Attribute("Category") == "windows.fileExplorerContextMenus"))
+            foreach(XElement extension in extensions)
             {
                 foreach(XElement itemType in extension.Descendants().Where(e => IsDesktop(e, "ItemType")))
                 {

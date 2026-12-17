@@ -19,7 +19,7 @@ namespace Rmemu
             this.Text = "Rmemu";
             this.Controls.Add(explorerRestarter);
             MainBody.Controls.AddRange(MainControls);
-            this.Shown += (sender, e) => { FirstRunDownloadLanguage(); guardTimer.Start(); };
+            this.Shown += (sender, e) => { FirstRunDownloadLanguage(); guardTimer.Start(); ModernExtensionCatalog.Prewarm(); };
             this.FormClosing += (sender, e) => CloseMainForm();
             InitializeGuardTimer();
             InitializeWorkspace();
@@ -196,7 +196,7 @@ namespace Rmemu
             foreach(Control ctr in MainControls)
             {
                 ctr.Visible = false;
-                if(ctr is MyList list) list.ClearItems();
+                if(ctr is MyList list && list.Controls.Count > 0) list.ClearItems();
             }
             if(SelectedLocation == -1) return;
             switch(SelectedCategory)

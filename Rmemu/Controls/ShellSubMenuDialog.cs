@@ -197,6 +197,7 @@ namespace Rmemu.Controls
                     this.Owner = list;
                     BtnMoveUp.MouseDown += (sender, e) => Owner.MoveItem(this, true);
                     BtnMoveDown.MouseDown += (sender, e) => Owner.MoveItem(this, false);
+                    EnsureContextMenu();
                     ContextMenuStrip.Items.Remove(TsiDeleteMe);
                     ContextMenuStrip.Items.Add(TsiDeleteRef);
                     TsiDeleteRef.Click += (sender, e) => DeleteReference();

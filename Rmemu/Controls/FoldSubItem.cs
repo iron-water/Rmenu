@@ -85,7 +85,6 @@ namespace Rmemu.Controls
             this.GroupPath = groupPath;
             this.Font = new Font(this.Font, FontStyle.Bold);
             this.AddCtrs(new[] { btnFold, btnOpenPath });
-            this.ContextMenuStrip.Items.AddRange(new[] { tsiFoldAll, tsiUnfoldAll });
             this.MouseDown += (sender, e) =>
             {
                 if(e.Button == MouseButtons.Left) Fold();
@@ -99,6 +98,11 @@ namespace Rmemu.Controls
             tsiUnfoldAll.Click += (sender, e) => FoldAll(false);
             btnOpenPath.MouseDown += (sender, e) => openPath.Invoke();
             ToolTipBox.SetToolTip(btnOpenPath, tip);
+        }
+
+        protected override void BuildContextMenu()
+        {
+            this.ContextMenuStrip.Items.AddRange(new[] { tsiFoldAll, tsiUnfoldAll });
         }
 
         public void SetVisibleWithSubItemCount()

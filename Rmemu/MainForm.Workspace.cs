@@ -37,6 +37,14 @@ namespace Rmemu
         private void Navigate(int tab, int index, bool remember = true)
         {
             if(workspace == null) return;
+            // 整段切页期间挂起滚动容器布局，避免清旧列表/切 Visible/建新行时反复重算滚动区。
+            MainBody.SuspendLayout();
+            try { using(UiBatch.Begin()) NavigateCore(tab, index, remember); }
+            finally { MainBody.ResumeLayout(true); }
+        }
+
+        private void NavigateCore(int tab, int index, bool remember)
+        {
             var next = Tuple.Create(tab, index);
             if(remember && currentRoute != null && !currentRoute.Equals(next)) navigationHistory.Push(currentRoute);
             currentRoute = next;
@@ -342,12 +350,13 @@ namespace Rmemu
             inspectedItem = item; selectedName.Text = item.Text.Split('\n')[0];
             selectedSource.Text = string.Join(Environment.NewLine, new[] { ReadProperty(item, "RegPath"), ReadProperty(item, "ItemFilePath"), ReadProperty(item, "ItemCommand"), ReadProperty(item, "Guid") }.Where(v => !string.IsNullOrWhiteSpace(v)));
             if(selectedSource.TextLength == 0) selectedSource.Text = AppString.W("NoSourceInfo");
+            item.EnsureContextMenu();
             detailsButton.Enabled = item.ContextMenuStrip != null && item.ContextMenuStrip.Items.Count > 0;
             inspector.Visible = true;
         }
         private void ShowInspectedMenu()
         {
-            if(inspectedItem != null && !inspectedItem.IsDisposed) inspectedItem.ContextMenuStrip?.Show(detailsButton, new Point(0, detailsButton.Height));
+            if(inspectedItem != null && !inspectedItem.IsDisposed) { inspectedItem.EnsureContextMenu(); inspectedItem.ContextMenuStrip?.Show(detailsButton, new Point(0, detailsButton.Height)); }
         }
         private void CopyInspectedSource()
         {
@@ -380,6 +389,7 @@ namespace Rmemu
             AppConfig.ReloadConfig();
             GuidInfo.ReloadDics();
             XmlDicHelper.ReloadDics();
+            ModernExtensionCatalog.Invalidate();
             Navigate(currentRoute.Item1, currentRoute.Item2, false);
         }
         private void UndoChange()
@@ -539,7 +549,7 @@ namespace Rmemu
         }
         private void ShowWorkspaceMenu()
         {
-            var menu = new ContextMenuStrip();
+            var menu = new FluentMenu();
             menu.Items.Add(AppString.W("PickFileMenu"), null, (s, e) => SelectAnalysisFile());
             menu.Items.Add(AppString.W("PickFolderMenu"), null, (s, e) =>
             {

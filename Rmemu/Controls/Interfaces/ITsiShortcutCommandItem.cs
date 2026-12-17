@@ -71,11 +71,7 @@ namespace Rmemu.Controls.Interfaces
                     this.AcceptButton = btnOK;
                     this.CancelButton = btnCancel;
                     this.VerticalResizable = false;
-                    this.Font = SystemFonts.MessageBoxFont;
                     this.Text = AppString.Menu.ChangeCommand;
-                    this.SizeGripStyle = SizeGripStyle.Hide;
-                    this.StartPosition = FormStartPosition.CenterParent;
-                    this.MaximizeBox = MinimizeBox = ShowIcon = ShowInTaskbar = false;
                     InitializeComponents();
                 }
 
@@ -103,26 +99,32 @@ namespace Rmemu.Controls.Interfaces
                     Text = AppString.Dialog.CommandArguments,
                     AutoSize = true
                 };
-                readonly TextBox txtCommand = new TextBox();
-                readonly TextBox txtArguments = new TextBox();
-                readonly Button btnOK = new Button
+                readonly TextBox txtCommand = new FluentTextBox();
+                readonly TextBox txtArguments = new FluentTextBox();
+                readonly FluentButton btnOK = new FluentButton
                 {
                     DialogResult = DialogResult.OK,
                     Text = ResourceString.OK,
-                    AutoSize = true
+                    Primary = true,
+                    AutoFit = false,
+                    Width = 88.DpiZoom(),
+                    Height = 32.DpiZoom()
                 };
-                readonly Button btnCancel = new Button
+                readonly FluentButton btnCancel = new FluentButton
                 {
                     DialogResult = DialogResult.Cancel,
                     Text = ResourceString.Cancel,
-                    AutoSize = true
+                    AutoFit = false,
+                    Width = 88.DpiZoom(),
+                    Height = 32.DpiZoom()
                 };
 
                 private void InitializeComponents()
                 {
                     this.Controls.AddRange(new Control[] { lblCommand, lblArguments, txtCommand, txtArguments, btnOK, btnCancel });
                     int a = 20.DpiZoom();
-                    lblArguments.Left = lblCommand.Left = lblCommand.Top = txtCommand.Top = a;
+                    lblCommand.Left = lblArguments.Left = a;
+                    lblCommand.Top = txtCommand.Top = a + CaptionHeight;//正文从标题条下方开始
                     lblArguments.Top = txtArguments.Top = txtCommand.Bottom + a;
                     btnOK.Top = btnCancel.Top = txtArguments.Bottom + a;
                     int b = Math.Max(lblCommand.Width, lblArguments.Width) + 3 * a;

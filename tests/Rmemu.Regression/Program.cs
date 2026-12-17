@@ -1,4 +1,4 @@
-﻿using Rmemu.Ui;
+using Rmemu.Ui;
 using Rmemu.Platform;
 using Microsoft.Win32;
 using Rmemu.Controls;
@@ -606,7 +606,7 @@ internal static partial class Program
                 using(var item = new NumberRegRuleItem(rule, info))
                 {
                     Check((int)key.GetValue(rule.ValueName) == original, "numeric registry binding preserves stored boundary " + original);
-                    Check(item.Controls.Cast<Control>().SelectMany(All).OfType<NumericUpDown>().Single().Value == Math.Clamp(original, 0, 32767), "numeric registry display clamps without writing");
+                    Check(item.Controls.Cast<Control>().SelectMany(All).OfType<FluentNumberBox>().Single().Value == Math.Clamp(original, 0, 32767), "numeric registry display clamps without writing");
                 }
             }
             key.DeleteValue(rule.ValueName);
@@ -617,12 +617,12 @@ internal static partial class Program
                 Check((long)key.GetValue(rule.ValueName) == long.MaxValue && item.ItemValue == 32767, "large QWord is displayed without overflow or kind conversion");
             key.SetValue(rule.ValueName, "malformed", RegistryValueKind.String);
             using(var item = new NumberRegRuleItem(rule, info))
-                Check(!item.Controls.Cast<Control>().SelectMany(All).OfType<NumericUpDown>().Single().Enabled && (string)key.GetValue(rule.ValueName) == "malformed", "malformed numeric registry value is disabled and preserved");
+                Check(!item.Controls.Cast<Control>().SelectMany(All).OfType<FluentNumberBox>().Single().Enabled && (string)key.GetValue(rule.ValueName) == "malformed", "malformed numeric registry value is disabled and preserved");
             Check(ChangeHistory.Entries.Count == entries, "numeric registry browsing does not journal");
             key.SetValue(rule.ValueName, 40000, RegistryValueKind.DWord);
             using(var item = new NumberRegRuleItem(rule, info))
             {
-                item.Controls.Cast<Control>().SelectMany(All).OfType<NumericUpDown>().Single().Value = 123;
+                item.Controls.Cast<Control>().SelectMany(All).OfType<FluentNumberBox>().Single().Value = 123;
                 Check((int)key.GetValue(rule.ValueName) == 123 && item.ItemValue == 123, "explicit numeric user edit persists and reads back");
                 Check(ChangeHistory.TryUndoLast(out _ ) && (int)key.GetValue(rule.ValueName) == 40000, "numeric edit undo restores original out-of-range value");
                 string journal = ChangeHistory.StoragePath;
@@ -653,7 +653,7 @@ internal static partial class Program
         File.WriteAllText(file, "[Fixture]\r\nValue=40000\r\n");
         using(var item = new NumberIniRuleItem(rule, info))
         {
-            item.Controls.Cast<Control>().SelectMany(All).OfType<NumericUpDown>().Single().Value = 123;
+            item.Controls.Cast<Control>().SelectMany(All).OfType<FluentNumberBox>().Single().Value = 123;
             Check(item.ItemValue == 123 && new IniWriter(file).GetValue("Fixture", "Value") == "123", "explicit numeric INI edit persists and reads back");
             using(var locked = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
             {

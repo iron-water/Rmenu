@@ -32,15 +32,16 @@ namespace Rmemu.Controls
 
     sealed class SwitchDicItem : MyListItem
     {
+        private bool synchronizing;
+
         public SwitchDicItem()
         {
             this.Text = AppString.Other.SwitchDictionaries;
             this.AddCtr(cmbDic);
-            cmbDic.AutosizeDropDownWidth();
-            cmbDic.Font = new Font(this.Font.FontFamily, this.Font.Size + 1F);
-            cmbDic.Items.AddRange(new[] { AppString.Other.WebDictionaries, AppString.Other.UserDictionaries });
-            cmbDic.SelectionChangeCommitted += (sender, e) =>
+            cmbDic.Items.AddRange(new object[] { AppString.Other.WebDictionaries, AppString.Other.UserDictionaries });
+            cmbDic.SelectedIndexChanged += (sender, e) =>
             {
+                if(synchronizing) return;
                 this.Focus();
                 this.UseUserDic = cmbDic.SelectedIndex == 1;
             };
@@ -57,17 +58,18 @@ namespace Rmemu.Controls
                 bool flag = useUserDic == null;
                 useUserDic = value;
                 this.Image = this.UseUserDic ? AppImage.User : AppImage.Web;
-                cmbDic.SelectedIndex = value ? 1 : 0;
+                synchronizing = true;
+                try { cmbDic.SelectedIndex = value ? 1 : 0; }
+                finally { synchronizing = false; }
                 if(!flag) UseDicChanged?.Invoke();
             }
         }
 
         public Action UseDicChanged;
 
-        readonly ComboBox cmbDic = new ComboBox
+        readonly FluentSelect cmbDic = new FluentSelect
         {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 120.DpiZoom()
+            Width = 132.DpiZoom()
         };
     }
 }

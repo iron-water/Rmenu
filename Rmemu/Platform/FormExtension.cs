@@ -22,22 +22,20 @@ namespace Rmemu.Platform
             };
         }
 
-        /// <summary>给窗体添加ESC键关闭功能</summary>
+        /// <summary>给窗体添加 ESC 键关闭功能（不再塞入隐藏的 Win32 Button）。</summary>
         /// <param name="frm">指定窗口</param>
         /// <param name="dr">关闭窗口时的对话框返回值</param>
-        /// <remarks>也可以重写Form的ProcessDialogKey事件，
-        /// 这个方法更简单，但遍历窗体控件时切记多了一个不可见的关闭按钮</remarks>
         public static void AddEscapeButton(this Form frm, DialogResult dr = DialogResult.Cancel)
         {
-            Button btn = new Button
+            frm.KeyPreview = true;
+            frm.KeyDown += (sender, e) =>
             {
-                Parent = frm,
-                Size = Size.Empty,
-                DialogResult = dr
+                if(e.KeyCode != Keys.Escape) return;
+                if(frm.CancelButton != null) return; // 已指定取消按钮时交给 WinForms 原生处理
+                e.Handled = e.SuppressKeyPress = true;
+                frm.DialogResult = dr;
+                frm.Close();
             };
-            frm.CancelButton = btn;
-            frm.Disposed += (sender, e) => btn.Dispose();
-            frm.FormClosing += (sender, e) => btn.PerformClick();
         }
     }
 }

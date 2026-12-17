@@ -1,4 +1,5 @@
-﻿using Rmemu.Platform;
+﻿using Rmemu.Controls;
+using Rmemu.Platform;
 using System;
 using System.Drawing;
 using System.Windows.Forms;
@@ -33,17 +34,12 @@ namespace Rmemu.Ui
             }
         }
 
-        sealed class InputBox : Form
+        sealed class InputBox : FluentDialog
         {
             public InputBox()
             {
                 this.AcceptButton = btnOK;
                 this.CancelButton = btnCancel;
-                this.Font = FluentTheme.BodyFont;
-                this.SizeGripStyle = SizeGripStyle.Hide;
-                this.StartPosition = FormStartPosition.CenterParent;
-                this.MaximizeBox = MinimizeBox = ShowIcon = ShowInTaskbar = false;
-                this.AutoScaleMode = AutoScaleMode.Dpi;
                 txtInput.CanResizeFont();
                 InitializeComponents();
             }
@@ -66,23 +62,29 @@ namespace Rmemu.Ui
                 ScrollBars = ScrollBars.Vertical,
                 Multiline = true,
                 AcceptsReturn = true,
-                BorderStyle = BorderStyle.FixedSingle,
+                BorderStyle = BorderStyle.None,
+                BackColor = FluentTheme.Surface,
                 Dock = DockStyle.Fill,
                 TabIndex = 0
             };
-            readonly Button btnOK = new Button
+            readonly FluentButton btnOK = new FluentButton
             {
                 TabIndex = 1,
                 DialogResult = DialogResult.OK,
                 Text = ResourceString.OK,
-                AutoSize = true
+                Primary = true,
+                AutoFit = false,
+                Width = 88.DpiZoom(),
+                Height = 32.DpiZoom()
             };
-            readonly Button btnCancel = new Button
+            readonly FluentButton btnCancel = new FluentButton
             {
                 TabIndex = 2,
                 DialogResult = DialogResult.Cancel,
                 Text = ResourceString.Cancel,
-                AutoSize = true
+                AutoFit = false,
+                Width = 88.DpiZoom(),
+                Height = 32.DpiZoom()
             };
 
             private void InitializeComponents()
@@ -103,8 +105,7 @@ namespace Rmemu.Ui
                 };
                 foreach(Button button in new[] { btnCancel, btnOK })
                 {
-                    button.MinimumSize = new Size(88, 30).DpiZoom();
-                    button.Padding = new Padding(12, 3, 12, 3).DpiZoom();
+                    button.MinimumSize = new Size(88, 32).DpiZoom();
                     button.Margin = new Padding(8.DpiZoom(), 0, 0, 0);
                     actions.Controls.Add(button);
                 }
@@ -112,7 +113,8 @@ namespace Rmemu.Ui
                 layout.Controls.Add(txtInput, 0, 0);
                 layout.Controls.Add(actions, 0, 1);
                 Controls.Add(layout);
-                ClientSize = new Size(440, 230).DpiZoom();
+                //标题条与 1px 窗框由 FluentDialog 占用，正文高度要额外让出这段。
+                ClientSize = new Size(440.DpiZoom(), 230.DpiZoom() + CaptionHeight);
                 MinimumSize = Size;
                 ResumeLayout();
             }

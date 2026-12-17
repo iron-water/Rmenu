@@ -400,25 +400,77 @@ namespace Rmemu
                 return parameters;
             }
         }
+        private bool nativeMaxHover;
+
+        private Rectangle MaximizeButtonScreenBounds()
+        {
+            if(maximizeButton == null || !maximizeButton.Visible || !maximizeButton.IsHandleCreated) return Rectangle.Empty;
+            return maximizeButton.RectangleToScreen(maximizeButton.ClientRectangle);
+        }
+
+        /// <summary>驱动最大化按钮在非客户区悬停时的外观（返回 HTMAXBUTTON 时子控件收不到鼠标消息）。</summary>
+        private void SetMaxButtonHover(bool hover, bool press)
+        {
+            if(maximizeButton == null || !maximizeButton.IsHandleCreated) return;
+            nativeMaxHover = hover;
+            maximizeButton.SetExternalHover(hover, press);
+        }
+
         protected override void WndProc(ref Message m)
         {
-            const int hitTest = 0x0084;
+            const int hitTest = 0x0084, ncMouseMove = 0x00A0, ncLButtonDown = 0x00A1, ncLButtonDblClk = 0x00A3, ncMouseLeave = 0x02A3;
+            const int htMaxButton = 9;
             if(m.Msg == 0x0083 && m.WParam != IntPtr.Zero && FormBorderStyle == FormBorderStyle.None)
             {
                 m.Result = IntPtr.Zero;
                 return;
             }
-            if(m.Msg == hitTest && FormBorderStyle == FormBorderStyle.None && WindowState == FormWindowState.Normal)
+            if(m.Msg == hitTest && FormBorderStyle == FormBorderStyle.None)
             {
-                long position = m.LParam.ToInt64();
-                Point point = PointToClient(new Point(unchecked((short)(position & 0xffff)), unchecked((short)((position >> 16) & 0xffff))));
-                int grip = 5.DpiZoom();
-                bool left = point.X < grip, right = point.X >= Width - grip, top = point.Y < grip, bottom = point.Y >= Height - grip;
-                if(left || right || top || bottom)
+                long lp = m.LParam.ToInt64();
+                var screenPoint = new Point(unchecked((short)(lp & 0xffff)), unchecked((short)((lp >> 16) & 0xffff)));
+                // 最大化/还原按钮交给系统处理：悬停时 Windows 11 会弹出贴靠布局（Snap Layouts）。
+                if(WindowState != FormWindowState.Minimized && MaximizeButtonScreenBounds().Contains(screenPoint))
                 {
-                    m.Result = new IntPtr(top ? left ? 13 : right ? 14 : 12 : bottom ? left ? 16 : right ? 17 : 15 : left ? 10 : 11);
+                    m.Result = new IntPtr(htMaxButton);
                     return;
                 }
+                if(nativeMaxHover) SetMaxButtonHover(false, false);
+                if(WindowState == FormWindowState.Normal)
+                {
+                    Point point = PointToClient(screenPoint);
+                    int grip = 5.DpiZoom();
+                    bool left = point.X < grip, right = point.X >= Width - grip, top = point.Y < grip, bottom = point.Y >= Height - grip;
+                    if(left || right || top || bottom)
+                    {
+                        m.Result = new IntPtr(top ? left ? 13 : right ? 14 : 12 : bottom ? left ? 16 : right ? 17 : 15 : left ? 10 : 11);
+                        return;
+                    }
+                }
+            }
+            else if(m.Msg == ncMouseMove)
+            {
+                if(m.WParam.ToInt32() == htMaxButton) { if(!nativeMaxHover) SetMaxButtonHover(true, false); }
+                else if(nativeMaxHover) SetMaxButtonHover(false, false);
+            }
+            else if(m.Msg == ncMouseLeave)
+            {
+                if(nativeMaxHover) SetMaxButtonHover(false, false);
+            }
+            else if(m.Msg == 0x0200 && nativeMaxHover)
+            {
+                SetMaxButtonHover(false, false);
+            }
+            else if(m.Msg == ncLButtonDown && m.WParam.ToInt32() == htMaxButton)
+            {
+                SetMaxButtonHover(true, true);
+                ToggleMaximize();
+                return;
+            }
+            else if(m.Msg == ncLButtonDblClk && m.WParam.ToInt32() == htMaxButton)
+            {
+                ToggleMaximize();
+                return;
             }
             base.WndProc(ref m);
         }

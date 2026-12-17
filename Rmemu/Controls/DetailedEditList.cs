@@ -53,7 +53,11 @@ namespace Rmemu.Controls
                         groupItem.Image = GuidInfo.GetImage(guids[0]);
                         string filePath = GuidInfo.GetFilePath(guids[0]);
                         string clsidPath = GuidInfo.GetClsidPath(guids[0]);
-                        if(filePath != null || clsidPath != null) groupItem.ContextMenuStrip.Items.Add(new ToolStripSeparator());
+                        if(filePath != null || clsidPath != null)
+                        {
+                            groupItem.EnsureContextMenu();
+                            groupItem.ContextMenuStrip.Items.Add(new ToolStripSeparator());
+                        }
                         if(filePath != null)
                         {
                             ToolStripMenuItem tsi = new ToolStripMenuItem(AppString.Menu.FileLocation);

@@ -63,7 +63,11 @@ namespace Rmemu.Controls
                 + (catalog.Coverage.Warnings.Count == 0
                     ? AppString.W("ModernScopeNote")
                     : AppString.W("ModernIncomplete"));
-            var details = new Button { Text = AppString.W("CoverageReport"), AutoSize = true };
+            var details = new FluentButton
+            {
+                Text = AppString.W("CoverageReport"), Height = 32.DpiZoom(), Width = 110.DpiZoom(),
+                AutoFit = false, Font = FluentTheme.BodyFont
+            };
             AddCtr(details);
             details.Click += (sender, e) => ModernExtensionItem.ShowText(this, AppString.W("CoverageReportTitle"), BuildReport());
         }
@@ -91,7 +95,7 @@ namespace Rmemu.Controls
     internal sealed class ModernExtensionItem : MyListItem, IBtnShowMenuItem
     {
         private readonly ModernExtensionEntry entry;
-        private readonly Button blockButton = new Button { AutoSize = true };
+        private readonly FluentButton blockButton = new FluentButton { Height = 32.DpiZoom(), Width = 110.DpiZoom(), Font = FluentTheme.BodyFont };
         private readonly ToolStripMenuItem blockMenu = new ToolStripMenuItem();
         public string SearchText => entry.SearchText;
         public string ItemFilePath => entry.ManifestPath;
@@ -107,6 +111,13 @@ namespace Rmemu.Controls
             WrapText = true;
             BtnShowMenu = new MenuButton(this);
             AddCtr(blockButton);
+            blockButton.Click += (sender, e) => ToggleBlocked();
+            DoubleClick += (sender, e) => ShowDetails();
+            RefreshStatus();
+        }
+
+        protected override void BuildContextMenu()
+        {
             var details = new ToolStripMenuItem(AppString.W("ViewDetails"));
             details.Click += (sender, e) => ShowDetails();
             var copyDetails = new ToolStripMenuItem(AppString.W("CopyDetails"));
@@ -131,9 +142,6 @@ namespace Rmemu.Controls
                 new ToolStripSeparator(), openRegistry, copyRegistry,
                 new ToolStripSeparator(), blockMenu });
             ContextMenuStrip.Opening += (sender, e) => RefreshStatus();
-            blockButton.Click += (sender, e) => ToggleBlocked();
-            DoubleClick += (sender, e) => ShowDetails();
-            RefreshStatus();
         }
 
         private static string ShortTypes(string types)
@@ -229,38 +237,37 @@ namespace Rmemu.Controls
 
         internal static void ShowText(IWin32Window owner, string title, string text)
         {
-            using(var dialog = new Form
+            using(var dialog = new FluentDialog
             {
                 Text = title, StartPosition = FormStartPosition.CenterParent,
-                Font = FluentTheme.BodyFont,
-                Size = new Size(840, 610).DpiZoom(), MinimumSize = new Size(540, 380).DpiZoom(),
-                ShowInTaskbar = false, MinimizeBox = false
+                Size = new Size(840, 652).DpiZoom(), MinimumSize = new Size(540, 422).DpiZoom(),
             })
             using(var box = new TextBox
             {
                 Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both,
-                WordWrap = false, Dock = DockStyle.Fill, Text = text
+                WordWrap = false, Dock = DockStyle.Fill, Text = text,
+                BorderStyle = BorderStyle.None, BackColor = FluentTheme.Surface
             })
             using(var buttons = new FlowLayoutPanel
             {
                 Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft,
                 Padding = new Padding(8.DpiZoom())
             })
-            using(var close = new Button { Text = AppString.W("Close"), AutoSize = true, DialogResult = DialogResult.Cancel })
-            using(var copy = new Button { Text = AppString.W("CopyAll"), AutoSize = true })
+            using(var close = new FluentButton { Text = AppString.W("Close"), DialogResult = DialogResult.Cancel, AutoFit = false, Width = 88.DpiZoom(), Height = 32.DpiZoom() })
+            using(var copy = new FluentButton { Text = AppString.W("CopyAll"), AutoFit = false, Width = 88.DpiZoom(), Height = 32.DpiZoom(), Primary = true })
             {
                 copy.Click += (sender, e) =>
                 {
                     try { Clipboard.SetText(text); }
                     catch(System.Runtime.InteropServices.ExternalException ex)
-                    { MessageBox.Show(dialog, ex.Message, AppString.W("CopyFailed"), MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                    { AppMessageBox.Show(ex.Message, MessageBoxButtons.OK, MessageBoxIcon.Warning, AppString.W("CopyFailed")); }
                 };
+                close.Margin = copy.Margin = new Padding(8.DpiZoom(), 0, 0, 0);
                 buttons.Controls.Add(close);
                 buttons.Controls.Add(copy);
                 dialog.Controls.Add(box);
                 dialog.Controls.Add(buttons);
                 dialog.CancelButton = close;
-                FluentTheme.Apply(dialog);
                 dialog.ShowDialog(owner);
             }
         }

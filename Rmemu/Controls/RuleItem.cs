@@ -21,11 +21,16 @@ namespace Rmemu.Controls
             BtnShowMenu = new MenuButton(this);
             TsiSearch = new WebSearchMenuItem(this);
             this.ContextMenuStrip?.Dispose();
-            this.ContextMenuStrip = new ContextMenuStrip();
-            this.ContextMenuStrip.Items.Add(TsiSearch);
+            this.ContextMenuStrip = new FluentMenu();
         }
 
-        protected void BindNumberEditor(NumericUpDown editor, Func<int> read, Action<int> write, int defaultValue)
+        // 子类在构造期往菜单里追加自己的项；搜索项在首次打开时才插到最前。
+        protected override void BuildContextMenu()
+        {
+            if(!this.ContextMenuStrip.Items.Contains(TsiSearch)) this.ContextMenuStrip.Items.Insert(0, TsiSearch);
+        }
+
+        protected void BindNumberEditor(FluentNumberBox editor, Func<int> read, Action<int> write, int defaultValue)
         {
             bool synchronizing = false;
             void Synchronize()
@@ -34,7 +39,7 @@ namespace Rmemu.Controls
                 try
                 {
                     editor.Value = read();
-                    editor.ForeColor = editor.Value == defaultValue ? Color.FromArgb(0, 138, 217) : FluentTheme.Foreground;
+                    editor.ForeColor = editor.Value == defaultValue ? FluentTheme.Accent : FluentTheme.Foreground;
                     editor.Enabled = true;
                 }
                 catch(Exception ex)
@@ -276,7 +281,7 @@ namespace Rmemu.Controls
             public int DefaultValue { get; set; }
         }
 
-        readonly NumericUpDown NudValue = new NumericUpDown
+        readonly FluentNumberBox NudValue = new FluentNumberBox
         {
             TextAlign = HorizontalAlignment.Center,
             Width = 80.DpiZoom()
@@ -334,13 +339,9 @@ namespace Rmemu.Controls
             public string ValueName { get; set; }
         }
 
-        readonly Button BtnValue = new Button
+        readonly FluentButton BtnValue = new FluentButton
         {
-            FlatStyle = FlatStyle.Flat,
-            ForeColor = Color.FromArgb(80, 80, 80),
-            Cursor = Cursors.Hand,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Height = 32.DpiZoom(),
             TabStop = true
         };
 
@@ -459,7 +460,7 @@ namespace Rmemu.Controls
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public IniWriter IniWriter { get; set; }
 
-        readonly NumericUpDown NudValue = new NumericUpDown
+        readonly FluentNumberBox NudValue = new FluentNumberBox
         {
             TextAlign = HorizontalAlignment.Center,
             Width = 80.DpiZoom()
@@ -496,13 +497,9 @@ namespace Rmemu.Controls
         }
 
 
-        readonly Button BtnValue = new Button
+        readonly FluentButton BtnValue = new FluentButton
         {
-            FlatStyle = FlatStyle.Flat,
-            ForeColor = Color.FromArgb(80, 80, 80),
-            Cursor = Cursors.Hand,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Height = 32.DpiZoom(),
             TabStop = true
         };
 

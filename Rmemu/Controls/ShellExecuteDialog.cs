@@ -1,4 +1,5 @@
-﻿using Rmemu.Platform;
+﻿using Rmemu.Ui;
+using Rmemu.Platform;
 using Rmemu.Methods;
 using System;
 using System.Drawing;
@@ -44,38 +45,53 @@ namespace Rmemu.Controls
                 $"(\"{QuoteVB(fileName)}\",\"{QuoteVB(arguments)}\",\"{QuoteVB(directory)}\",\"{QuoteVB(verb)}\",{windowStyle})(close)";
         }
 
-        sealed class ShellExecuteForm : Form
+        sealed class ShellExecuteForm : FluentDialog
         {
             private const string ApiInfoUrl = "https://docs.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shellexecutea";
             private static readonly string[] Verbs = new[] { "open", "runas", "edit", "print", "find", "explore" };
             public ShellExecuteForm()
             {
                 this.SuspendLayout();
-                this.HelpButton = true;
                 this.Text = "ShellExecute";
                 this.AcceptButton = btnOK;
                 this.CancelButton = btnCancel;
-                this.Font = SystemFonts.MenuFont;
-                this.FormBorderStyle = FormBorderStyle.FixedSingle;
-                this.StartPosition = FormStartPosition.CenterParent;
-                this.ShowIcon = ShowInTaskbar = MaximizeBox = MinimizeBox = false;
-                this.HelpButtonClicked += (sender, e) => ExternalProgram.OpenWebUrl(ApiInfoUrl);
                 this.InitializeComponents();
                 this.ResumeLayout();
             }
+
+            /// <summary>无边框窗框没有系统帮助按钮，把文档入口放到自绘标题条上。</summary>
+            private void AddCaptionHelpButton()
+            {
+                var help = new FluentButton
+                {
+                    Dock = DockStyle.Right, Width = 40.DpiZoom(), Height = CaptionHeight, Text = "",
+                    Glyph = "\uE897", Quiet = true, GlyphFont = FluentIcons.SmallFont, AutoFit = false,
+                    TabStop = false, AccessibleName = "ShellExecute API"
+                };
+                help.Click += (sender, e) => ExternalProgram.OpenWebUrl(ApiInfoUrl);
+                CaptionPanel.Controls.Add(help);
+                CaptionPanel.Controls.SetChildIndex(help, 1);//排在关闭按钮左侧
+            }
+
             [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
             public string Verb { get; set; }
             [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
             public int WindowStyle { get; set; }
 
-            readonly RadioButton[] rdoVerbs = new RadioButton[6];
-            readonly GroupBox grpVerb = new GroupBox { Text = "Verb" };
+            readonly FluentRadioButton[] rdoVerbs = new FluentRadioButton[6];
+            readonly Panel grpVerb = new Panel();
+            readonly Label lblVerb = new Label
+            {
+                Text = "Verb",
+                AutoSize = true,
+                Location = new Point(0, 0)
+            };
             readonly Label lblStyle = new Label
             {
                 Text = "WindowStyle",
                 AutoSize = true
             };
-            readonly NumericUpDown nudStyle = new NumericUpDown
+            readonly FluentNumberBox nudStyle = new FluentNumberBox
             {
                 TextAlign = HorizontalAlignment.Center,
                 Width = 80.DpiZoom(),
@@ -83,44 +99,59 @@ namespace Rmemu.Controls
                 Minimum = 0,
                 Value = 1
             };
-            readonly Button btnOK = new Button
+            readonly FluentButton btnOK = new FluentButton
             {
                 Text = ResourceString.OK,
                 DialogResult = DialogResult.OK,
-                AutoSize = true
+                Primary = true,
+                AutoFit = false,
+                Width = 88.DpiZoom(),
+                Height = 32.DpiZoom()
             };
-            readonly Button btnCancel = new Button
+            readonly FluentButton btnCancel = new FluentButton
             {
                 Text = ResourceString.Cancel,
                 DialogResult = DialogResult.Cancel,
-                AutoSize = true
+                AutoFit = false,
+                Width = 88.DpiZoom(),
+                Height = 32.DpiZoom()
             };
 
             private void InitializeComponents()
             {
                 this.Controls.AddRange(new Control[] { grpVerb, lblStyle, nudStyle, btnOK, btnCancel });
+                AddCaptionHelpButton();
                 int a = 10.DpiZoom();
                 int b = 2 * a;
+                var captionFont = new Font(FluentTheme.BodyFont.FontFamily, FluentTheme.BodyFont.Size, FontStyle.Bold);
+                lblVerb.Font = captionFont;
+                lblVerb.Location = new Point(a, a);
+                lblVerb.BackColor = FluentTheme.Background;
+                grpVerb.Controls.Add(lblVerb);
+                int radioLeft = a;
+                int radioTop = lblVerb.Bottom + a;
                 for(int i = 0; i < 6; i++)
                 {
-                    rdoVerbs[i] = new RadioButton
+                    rdoVerbs[i] = new FluentRadioButton
                     {
                         Text = Verbs[i],
-                        AutoSize = true,
                         Parent = grpVerb,
-                        Location = new Point(a, b + a)
+                        Location = new Point(radioLeft, radioTop),
+                        AutoSize = true
                     };
-                    if(i > 0) rdoVerbs[i].Left += rdoVerbs[i - 1].Right;
+                    radioLeft = rdoVerbs[i].Right + 2 * a;
                 }
                 rdoVerbs[0].Checked = true;
-                grpVerb.Width = rdoVerbs[5].Right + a;
-                grpVerb.Height = rdoVerbs[5].Bottom + b;
-                lblStyle.Left = grpVerb.Left = grpVerb.Top = b;
+                grpVerb.Width = radioLeft + a;
+                grpVerb.Height = rdoVerbs[5].Bottom + a;
+                lblStyle.Left = grpVerb.Left = b;
+                grpVerb.Top = b + CaptionHeight;//正文从标题条下方开始
                 btnOK.Top = btnCancel.Top = lblStyle.Top = nudStyle.Top = grpVerb.Bottom + b;
                 nudStyle.Left = lblStyle.Right + b;
+                nudStyle.Height = Math.Max(nudStyle.Height, nudStyle.PreferredSize.Height);
                 btnCancel.Left = grpVerb.Right - btnCancel.Width;
                 btnOK.Left = btnCancel.Left - btnOK.Width - b;
-                this.ClientSize = new Size(btnCancel.Right + b, btnCancel.Bottom + b);
+                this.ClientSize = new Size(Math.Max(btnCancel.Right, grpVerb.Right) + b, btnCancel.Bottom + b);
                 btnOK.Click += (sender, e) =>
                 {
                     for(int i = 0; i < 6; i++)
@@ -137,14 +168,11 @@ namespace Rmemu.Controls
         }
     }
 
-    sealed class ShellExecuteCheckBox : CheckBox
+    sealed class ShellExecuteCheckBox : FluentCheckBox
     {
         public ShellExecuteCheckBox()
         {
             this.Text = "ShellExecute";
-            this.AutoSize = true;
-            //this.Font = SystemFonts.DialogFont;
-            //this.Font = new Font(this.Font.FontFamily, this.Font.Size - 1F);
         }
 
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]

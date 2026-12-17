@@ -9,17 +9,48 @@ using System.Windows.Forms;
 
 namespace Rmemu.Controls
 {
-    sealed class DictionariesBox : TabControl
+    /// <summary>字典查看页：自绘 Fluent 标签条替代 Win32 TabControl。</summary>
+    sealed class DictionariesBox : Panel
     {
+        private readonly FluentButton[] tabs = new FluentButton[6];
+        private readonly Panel[] pages = new Panel[6];
+        private int selectedIndex = -1;
+
         public DictionariesBox()
         {
             this.SuspendLayout();
             this.Dock = DockStyle.Fill;
-            this.Controls.AddRange(pages);
             this.Font = FluentTheme.BodyFont;
+            this.BackColor = FluentTheme.Background;
             cms.Items.AddRange(items);
+            var tabStrip = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top, Height = 44.DpiZoom(), WrapContents = false,
+                Padding = new Padding(0, 4, 0, 0).DpiZoom(), Margin = Padding.Empty,
+                BackColor = FluentTheme.Background, Name = "DictionaryTabs"
+            };
+            string[] titles =
+            {
+                AppString.Other.DictionaryDescription,
+                AppString.SideBar.AppLanguage,
+                AppString.Other.GuidInfosDictionary,
+                AppString.SideBar.DetailedEdit,
+                AppString.SideBar.EnhanceMenu,
+                AppString.Other.UwpMode
+            };
             for(int i = 0; i < 6; i++)
             {
+                int index = i;
+                var tab = new FluentButton
+                {
+                    Text = titles[i], Quiet = true, Height = 32.DpiZoom(), Width = 0,
+                    Font = FluentTheme.BodyFont, Margin = new Padding(0, 0, 6.DpiZoom(), 0).DpiZoom(), TabStop = true
+                };
+                tab.Width = tab.FitWidth(88.DpiZoom());
+                tab.Click += (sender, e) => SelectedIndex = index;
+                tabs[i] = tab;
+                tabStrip.Controls.Add(tab);
+                pages[i] = new Panel { Dock = DockStyle.Fill, Visible = false, BackColor = FluentTheme.Surface };
                 boxs[i] = new ReadOnlyRichTextBox { Parent = pages[i] };
                 if(i > 0) boxs[i].ContextMenuStrip = cms;
             }
@@ -31,32 +62,49 @@ namespace Rmemu.Controls
                 AutoSize = true,
                 WrapContents = false,
                 Padding = new Padding(6.DpiZoom()),
-                FlowDirection = FlowDirection.LeftToRight
+                FlowDirection = FlowDirection.LeftToRight,
+                BackColor = FluentTheme.Surface
             };
             actions.Controls.Add(btnOpenDir);
             pages[0].Controls.Add(actions);
             ToolTipBox.SetToolTip(btnOpenDir, AppString.Menu.FileLocation);
             btnOpenDir.MouseDown += (sender, e) => ExternalProgram.OpenDirectory(AppConfig.DicsDir);
-            this.SelectedIndexChanged += (sender, e) => LoadText();
+            var host = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 4, 0, 0).DpiZoom(), BackColor = FluentTheme.Background };
+            for(int i = pages.Length - 1; i >= 0; i--) host.Controls.Add(pages[i]);
+            this.Controls.Add(host);
+            this.Controls.Add(tabStrip);
             this.VisibleChanged += (sender, e) => this.SetEnabled(this.Visible);
+            this.SelectedIndex = 0;
             this.ResumeLayout();
         }
 
-        readonly TabPage[] pages =
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public int SelectedIndex
         {
-            new TabPage(AppString.Other.DictionaryDescription),
-            new TabPage(AppString.SideBar.AppLanguage),
-            new TabPage(AppString.Other.GuidInfosDictionary),
-            new TabPage(AppString.SideBar.DetailedEdit),
-            new TabPage(AppString.SideBar.EnhanceMenu),
-            new TabPage(AppString.Other.UwpMode)
-        };
+            get => selectedIndex;
+            set
+            {
+                if(value < -6 || value >= 6) throw new ArgumentOutOfRangeException(nameof(value));
+                if(selectedIndex == value) return;
+                selectedIndex = value;
+                for(int i = 0; i < tabs.Length; i++)
+                {
+                    tabs[i].Selected = i == value;
+                    tabs[i].Invalidate();
+                    pages[i].Visible = i == value;
+                }
+                if(value >= 0) LoadText();
+                SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+        public event EventHandler SelectedIndexChanged;
+
         readonly ReadOnlyRichTextBox[] boxs = new ReadOnlyRichTextBox[6];
         readonly PictureButton btnOpenDir = new PictureButton(AppImage.Open)
         {
             Margin = System.Windows.Forms.Padding.Empty
         };
-        readonly ContextMenuStrip cms = new ContextMenuStrip();
+        readonly ContextMenuStrip cms = new FluentMenu();
         readonly ToolStripItem[] items =
         {
             new ToolStripMenuItem(AppString.Menu.Edit),
@@ -121,7 +169,7 @@ namespace Rmemu.Controls
 
         public void LoadText()
         {
-            //句柄未创建时 TabControl.SelectedIndex 为 -1，且 BeginInvoke 会抛），必须先判范。
+            //句柄未创建时 SelectedIndex 为 -1 且 BeginInvoke 会抛，必须先判范。
             int index = this.SelectedIndex;
             if(index < 0 || index >= boxs.Length || boxs[index] == null) return;
             if(!IsHandleCreated) return;

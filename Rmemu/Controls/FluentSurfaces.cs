@@ -99,8 +99,7 @@ namespace Rmemu.Controls
         protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); if(AutoFit && !IsNavigation) Width = FitWidth(Width); }
         protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); if(AutoFit && !IsNavigation) Width = FitWidth(Width); }
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool AutoFit { get; set; } = true;
-        protected override void OnMouseEnter(EventArgs e) { hovered = true; StartAnimation(true, pressTarget); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e)
+        protected override void OnMouseEnter(EventArgs e) { hovered = true; StartAnimation(true, pressTarget); base.OnMouseEnter(e); }        protected override void OnMouseLeave(EventArgs e)
         {
             hovered = pressed = false;
             StartAnimation(false, false);
@@ -127,6 +126,14 @@ namespace Rmemu.Controls
             hoverTarget = hover;
             pressTarget = press;
             FluentMotion.Play(this);
+        }
+
+        /// <summary>供窗体在非客户区命中（如最大化按钮 HTMAXBUTTON 贴靠布局）时手动驱动悬停态。</summary>
+        internal void SetExternalHover(bool hover, bool press)
+        {
+            hovered = hover;
+            pressed = press;
+            StartAnimation(hover, press);
         }
 
         bool FluentMotion.IAnimated.Advance(double seconds)
@@ -251,7 +258,7 @@ namespace Rmemu.Controls
             if(!Enabled || Items.Count == 0) return;
             expanded = true;
             if(IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
-            var menu = new ContextMenuStrip { ShowImageMargin = false, MinimumSize = new Size(Width, 0), MaximumSize = new Size(Math.Max(Width, 300.DpiZoom()), 500.DpiZoom()) };
+            var menu = new FluentMenu { MinimumSize = new Size(Width, 0), MaximumSize = new Size(Math.Max(Width, 300.DpiZoom()), 500.DpiZoom()) };
             for(int i = 0; i < Items.Count; i++)
             {
                 int index = i;

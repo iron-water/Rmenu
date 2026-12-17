@@ -155,7 +155,10 @@ namespace Rmemu.Controls
             TsiRegLocation = new RegLocationMenuItem(this);
             TsiRegExport = new RegExportMenuItem(this);
             TsiDeleteMe = new DeleteMeMenuItem(this);
+        }
 
+        protected override void BuildContextMenu()
+        {
             ContextMenuStrip.Items.AddRange(new ToolStripItem[] { TsiChangeText,
                 new ToolStripSeparator(), TsiDetails, new ToolStripSeparator(), TsiDeleteMe });
 

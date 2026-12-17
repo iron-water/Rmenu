@@ -299,6 +299,14 @@ namespace Rmemu.Controls
             TsiDeleteMe = new DeleteMeMenuItem(this);
             TsiChangeCommand.CommandCanBeEmpty = true;
 
+            TsiEditData.Click += (sender, e) => EditInitialData();
+            TsiBeforeSeparator.Click += (sender, e) => MoveWithSeparator(!TsiBeforeSeparator.Checked);
+            BtnMoveUp.MouseDown += (sender, e) => Owner.MoveItem(this, true);
+            BtnMoveDown.MouseDown += (sender, e) => Owner.MoveItem(this, false);
+        }
+
+        protected override void BuildContextMenu()
+        {
             ContextMenuStrip.Items.AddRange(new ToolStripItem[] {TsiChangeText,
                 new ToolStripSeparator(), TsiChangeIcon, new ToolStripSeparator(), TsiOtherAttributes,
                 new ToolStripSeparator(), TsiDetails, new ToolStripSeparator(), TsiDeleteMe });
@@ -316,10 +324,6 @@ namespace Rmemu.Controls
                 TsiBeforeSeparator.Enabled = !DefaultBeforeSeparator;
                 TsiBeforeSeparator.Checked = BeforeSeparator;
             };
-            TsiEditData.Click += (sender, e) => EditInitialData();
-            TsiBeforeSeparator.Click += (sender, e) => MoveWithSeparator(!TsiBeforeSeparator.Checked);
-            BtnMoveUp.MouseDown += (sender, e) => Owner.MoveItem(this, true);
-            BtnMoveDown.MouseDown += (sender, e) => Owner.MoveItem(this, false);
         }
 
         private void EditInitialData()

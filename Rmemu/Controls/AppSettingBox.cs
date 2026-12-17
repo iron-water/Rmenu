@@ -11,11 +11,11 @@ namespace Rmemu.Controls
 {
     sealed class AppSettingBox : MyList
     {
+        private bool loading;
+
         public AppSettingBox()
         {
             this.SuspendLayout();
-            this.Font = SystemFonts.MenuFont;
-            this.Font = new Font(this.Font.FontFamily, this.Font.Size + 1F);
             mliConfigDir.AddCtrs(new Control[] { cmbConfigDir, btnConfigDir });
             mliBackup.AddCtrs(new Control[] { chkBackup, btnBackupDir });
             mliUpdate.AddCtrs(new Control[] { cmbUpdate, btnUpdate });
@@ -36,18 +36,13 @@ namespace Rmemu.Controls
             ToolTipBox.SetToolTip(btnConfigDir, AppString.Menu.FileLocation);
             ToolTipBox.SetToolTip(btnBackupDir, AppString.Menu.FileLocation);
 
-            cmbConfigDir.Items.AddRange(new[] { AppString.Other.AppDataDir, AppString.Other.AppDir });
-            cmbEngine.Items.AddRange(AppConfig.EngineUrlsDic.Keys.ToArray());
+            cmbConfigDir.Items.AddRange(new object[] { AppString.Other.AppDataDir, AppString.Other.AppDir });
+            cmbEngine.Items.AddRange(AppConfig.EngineUrlsDic.Keys.Cast<object>().ToArray());
             cmbEngine.Items.Add(AppString.Other.CustomEngine);
-            cmbUpdate.Items.AddRange(new[] { AppString.Other.OnceAWeek, AppString.Other.OnceAMonth,
+            cmbUpdate.Items.AddRange(new object[] { AppString.Other.OnceAWeek, AppString.Other.OnceAMonth,
                 AppString.Other.OnceASeason, AppString.Other.NeverCheck });
 
-            cmbConfigDir.Width = cmbEngine.Width = cmbUpdate.Width = 120.DpiZoom();
-            cmbConfigDir.DropDownStyle = cmbEngine.DropDownStyle = cmbUpdate.DropDownStyle
-                = ComboBoxStyle.DropDownList;
-            cmbConfigDir.AutosizeDropDownWidth();
-            cmbEngine.AutosizeDropDownWidth();
-            cmbUpdate.AutosizeDropDownWidth();
+            cmbConfigDir.Width = cmbEngine.Width = cmbUpdate.Width = 168.DpiZoom();
 
             btnUpdate.MouseDown += (sender, e) =>
             {
@@ -73,9 +68,9 @@ namespace Rmemu.Controls
             chkAdvanced.CheckChanged += () => AppConfig.ShowAdvancedTools = chkAdvanced.Checked;
             chkClassicMenu.CheckChanged += () => ChangeClassicMenu();
             chkShowFilePath.CheckChanged += () => AppConfig.ShowFilePath = chkShowFilePath.Checked;
-            cmbUpdate.SelectionChangeCommitted += (sender, e) => ChangeUpdateFrequency();
-            cmbConfigDir.SelectionChangeCommitted += (sender, e) => ChangeConfigDir();
-            cmbEngine.SelectionChangeCommitted += (sender, e) => ChangeEngineUrl();
+            cmbUpdate.SelectedIndexChanged += (sender, e) => { if(!loading) ChangeUpdateFrequency(); };
+            cmbConfigDir.SelectedIndexChanged += (sender, e) => { if(!loading) ChangeConfigDir(); };
+            cmbEngine.SelectedIndexChanged += (sender, e) => { if(!loading) ChangeEngineUrl(); };
             this.ResumeLayout();
         }
 
@@ -83,7 +78,7 @@ namespace Rmemu.Controls
         {
             Text = AppString.Other.ConfigPath
         };
-        readonly ComboBox cmbConfigDir = new ComboBox();
+        readonly FluentSelect cmbConfigDir = new FluentSelect();
         readonly PictureButton btnConfigDir = new PictureButton(AppImage.Open);
 
         readonly MyListItem mliBackup = new MyListItem
@@ -97,7 +92,7 @@ namespace Rmemu.Controls
         {
             Text = AppString.Other.SetUpdateFrequency
         };
-        readonly ComboBox cmbUpdate = new ComboBox();
+        readonly FluentSelect cmbUpdate = new FluentSelect();
         readonly PictureButton btnUpdate = new PictureButton(AppImage.CheckUpdate);
 
         readonly MyListItem mliTopMost = new MyListItem
@@ -116,7 +111,7 @@ namespace Rmemu.Controls
         {
             Text = AppString.Other.WebSearchEngine
         };
-        readonly ComboBox cmbEngine = new ComboBox();
+        readonly FluentSelect cmbEngine = new FluentSelect();
 
         readonly MyListItem mliShowFilePath = new MyListItem
         {
@@ -182,9 +177,14 @@ namespace Rmemu.Controls
                 mliHideDisabledItems, mliHideSysStoreItems, mliAdvanced, mliClassicMenu,
                 mliOpenMoreRegedit, mliOpenMoreExplorer, mliWinXSortable });
             foreach(MyListItem item in this.Controls) item.HasImage = false;
-            cmbConfigDir.SelectedIndex = AppConfig.SaveToAppDir ? 1 : 0;
-            cmbUpdate.SelectedIndex = GetUpdateSelectIndex();
-            cmbEngine.SelectedIndex = GetEngineSelectIndex();
+            loading = true;
+            try
+            {
+                cmbConfigDir.SelectedIndex = AppConfig.SaveToAppDir ? 1 : 0;
+                cmbUpdate.SelectedIndex = GetUpdateSelectIndex();
+                cmbEngine.SelectedIndex = GetEngineSelectIndex();
+            }
+            finally { loading = false; }
             chkBackup.SetCheckedSilently(AppConfig.AutoBackup);
             chkTopMost.SetCheckedSilently(this.FindForm()?.TopMost ?? AppConfig.TopMost);
             chkProtect.SetCheckedSilently(AppConfig.ProtectOpenItem);
@@ -239,9 +239,10 @@ namespace Rmemu.Controls
 
         private void ChangeEngineUrl()
         {
+            if(cmbEngine.SelectedIndex < 0) return;
             if(cmbEngine.SelectedIndex < cmbEngine.Items.Count - 1)
             {
-                AppConfig.EngineUrl = AppConfig.EngineUrlsDic[cmbEngine.Text];
+                AppConfig.EngineUrl = AppConfig.EngineUrlsDic[cmbEngine.Items[cmbEngine.SelectedIndex].ToString()];
             }
             else
             {
@@ -250,7 +251,9 @@ namespace Rmemu.Controls
                     dlg.Text = AppConfig.EngineUrl;
                     dlg.Title = AppString.Other.SetCustomEngine;
                     if(dlg.ShowDialog() == DialogResult.OK) AppConfig.EngineUrl = dlg.Text;
-                    cmbEngine.SelectedIndex = GetEngineSelectIndex();
+                    loading = true;
+                    try { cmbEngine.SelectedIndex = GetEngineSelectIndex(); }
+                    finally { loading = false; }
                 }
             }
         }

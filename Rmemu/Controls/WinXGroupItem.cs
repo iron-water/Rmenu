@@ -56,10 +56,14 @@ namespace Rmemu.Controls
             this.SetCtrIndex(ChkVisible, 1);
             TsiDeleteMe = new DeleteMeMenuItem(this);
             TsiChangeText = new ChangeTextMenuItem(this);
+            TsiRestoreDefault.Click += (sender, e) => RestoreDefault();
+        }
+
+        protected override void BuildContextMenu()
+        {
             this.ContextMenuStrip.Items.AddRange(new ToolStripItem[] { new ToolStripSeparator(),
                 TsiChangeText, TsiRestoreDefault, new ToolStripSeparator(), TsiDeleteMe });
             this.ContextMenuStrip.Opening += (sender, e) => TsiRestoreDefault.Enabled = Directory.Exists(DefaultGroupPath);
-            TsiRestoreDefault.Click += (sender, e) => RestoreDefault();
         }
 
         private void RestoreDefault()

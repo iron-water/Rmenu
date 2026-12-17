@@ -127,14 +127,18 @@ namespace Rmemu.Controls
             TsiRegExport = new RegExportMenuItem(this);
             TsiDeleteMe = new DeleteMeMenuItem(this);
 
+            ChkVisible.PreCheckChanging += TryProtectOpenItem;
+        }
+
+        protected override void BuildContextMenu()
+        {
             ContextMenuStrip.Items.AddRange(new ToolStripItem[] { TsiHandleGuid, new ToolStripSeparator(),
                 TsiDetails, new ToolStripSeparator(), TsiDeleteMe });
 
             TsiDetails.DropDownItems.AddRange(new ToolStripItem[] { TsiSearch, new ToolStripSeparator(),
-                TsiFileProperties, TsiFileLocation, TsiRegLocation, TsiRegExport});
+                TsiFileProperties, TsiFileLocation, TsiRegLocation, TsiRegExport });
 
             ContextMenuStrip.Opening += (sender, e) => TsiDeleteMe.Enabled = !(Guid.Equals(LnkOpenGuid) && AppConfig.ProtectOpenItem);
-            ChkVisible.PreCheckChanging += TryProtectOpenItem;
         }
 
         public bool TryProtectOpenItem()

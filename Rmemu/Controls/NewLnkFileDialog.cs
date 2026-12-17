@@ -40,16 +40,14 @@ namespace Rmemu.Controls
             [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
             public string FileFilter { get; set; }
 
-            readonly RadioButton rdoFile = new RadioButton
+            readonly RadioButton rdoFile = new FluentRadioButton
             {
                 Text = AppString.SideBar.File,
-                AutoSize = true,
                 Checked = true
             };
-            readonly RadioButton rdoFolder = new RadioButton
+            readonly RadioButton rdoFolder = new FluentRadioButton
             {
-                Text = AppString.SideBar.Folder,
-                AutoSize = true
+                Text = AppString.SideBar.Folder
             };
 
             protected override void InitializeComponents()

@@ -19,11 +19,10 @@ namespace Rmemu.Controls
         {
             this.SuspendLayout();
             this.Dock = DockStyle.Fill;
-            this.Font = SystemFonts.MenuFont;
-            this.Font = new Font(this.Font.FontFamily, this.Font.Size + 1F);
+            this.Font = FluentTheme.BodyFont;
             this.Controls.AddRange(new Control[] { cmbLanguages, btnOpenDir, btnDownLoad, btnTranslate, lblThank, pnlTranslators });
             linkFont = new Font(this.Font, FontStyle.Underline);
-            cmbLanguages.SelectionChangeCommitted += (sender, e) => ChangeLanguage();
+            cmbLanguages.SelectedIndexChanged += (sender, e) => { if(!loadingLanguages) ChangeLanguage(); };
             btnOpenDir.MouseDown += (sender, e) => { if(e.Button == MouseButtons.Left) ExternalProgram.OpenDirectory(AppConfig.LangsDir); };
             lblThank.MouseEnter += (sender, e) => lblThank.ForeColor = FluentTheme.Accent;
             lblThank.MouseLeave += (sender, e) => lblThank.ForeColor = FluentTheme.Muted;
@@ -46,15 +45,14 @@ namespace Rmemu.Controls
             ToolTipBox.SetToolTip(btnDownLoad, AppString.Dialog.DownloadLanguages);
             ToolTipBox.SetToolTip(btnTranslate, AppString.Dialog.TranslateTool);
             lblHeader.Font = new Font(this.Font, FontStyle.Bold);
-            cmbLanguages.AutosizeDropDownWidth();
             this.OnResize(null);
             this.ResumeLayout();
         }
 
+        private bool loadingLanguages;
         readonly Font linkFont;
-        readonly ComboBox cmbLanguages = new ComboBox
+        readonly FluentSelect cmbLanguages = new FluentSelect
         {
-            DropDownStyle = ComboBoxStyle.DropDownList,
             Width = 170.DpiZoom(),
         };
         readonly PictureButton btnOpenDir = new PictureButton(AppImage.Open);
@@ -63,21 +61,22 @@ namespace Rmemu.Controls
         readonly ToolTip toolTip = new ToolTip { InitialDelay = 1 };
         readonly Panel pnlTranslators = new Panel
         {
-            BorderStyle = BorderStyle.FixedSingle,
+            BorderStyle = BorderStyle.None,
+            BackColor = FluentTheme.Surface,
             AutoScroll = true
         };
         readonly Label lblHeader = new Label
         {
             Text = AppString.Other.Translators + "\r\n" + new string('-', 96),
-            ForeColor = Color.DarkCyan,
+            ForeColor = FluentTheme.Muted,
             Dock = DockStyle.Top,
             AutoSize = true
         };
         readonly Label lblThank = new Label
         {
-            Font = new Font("Lucida Handwriting", 11F),
+            Font = new Font(FluentTheme.BodyFont, FontStyle.Italic),
             Text = "Thank you for your translation!",
-            ForeColor = Color.DimGray,
+            ForeColor = FluentTheme.Muted,
             AutoSize = true,
         };
         readonly List<string> languages = new List<string>();
@@ -127,7 +126,7 @@ namespace Rmemu.Controls
 
                     Label lblLanguage = new Label
                     {
-                        ForeColor = Color.DodgerBlue,
+                        ForeColor = FluentTheme.Accent,
                         Text = language,
                         AutoSize = true,
                         Font = this.Font
@@ -140,7 +139,7 @@ namespace Rmemu.Controls
                             AutoSize = true,
                             Font = this.Font,
                             Text = translators[i],
-                            ForeColor = Color.DimGray,
+                            ForeColor = FluentTheme.Muted,
                         };
                         if(urls.Length > i)
                         {
@@ -148,7 +147,7 @@ namespace Rmemu.Controls
                             if(url != "null")
                             {
                                 toolTip.SetToolTip(ctrTranslators[i], url);
-                                ctrTranslators[i].ForeColor = Color.SkyBlue;
+                                ctrTranslators[i].ForeColor = FluentTheme.Accent;
                                 //共用一份下划线字体：不能每进一次页面就 new Font 一批。
                                 ctrTranslators[i].Font = linkFont;
                                 ctrTranslators[i].Click += (sender, e) => ExternalProgram.OpenWebUrl(url);
@@ -176,7 +175,9 @@ namespace Rmemu.Controls
                 }
             }
             pnlTranslators.ResumeLayout();
-            cmbLanguages.SelectedIndex = GetSelectIndex();
+            loadingLanguages = true;
+            try { cmbLanguages.SelectedIndex = GetSelectIndex(); }
+            finally { loadingLanguages = false; }
         }
 
         private void ChangeLanguage()
@@ -193,7 +194,9 @@ namespace Rmemu.Controls
             if(msg == "") msg = AppString.Message.RestartApp;
             if(AppMessageBox.Show(msg, MessageBoxButtons.OKCancel) != DialogResult.OK)
             {
-                cmbLanguages.SelectedIndex = index;
+                loadingLanguages = true;
+                try { cmbLanguages.SelectedIndex = index; }
+                finally { loadingLanguages = false; }
             }
             else
             {
@@ -260,7 +263,14 @@ namespace Rmemu.Controls
                             this.LoadLanguages();
                             string language = new IniWriter(filePath).GetValue("General", "Language");
                             if(language == "") language = dlg.Selected;
-                            cmbLanguages.Text = language;
+                            int index = -1;
+                            for(int i = 0; i < cmbLanguages.Items.Count; i++)
+                                if(string.Equals(cmbLanguages.Items[i].ToString(), language, StringComparison.OrdinalIgnoreCase)) { index = i; break; }
+                            if(index < 0) index = languages.FindIndex(l => l.Equals(dlg.Selected, StringComparison.OrdinalIgnoreCase));
+                            if(index < 0) index = 0;
+                            loadingLanguages = true;
+                            try { cmbLanguages.SelectedIndex = index; }
+                            finally { loadingLanguages = false; }
                             ChangeLanguage();
                         }
                     }
@@ -281,17 +291,14 @@ namespace Rmemu.Controls
                 }
             }
 
-            sealed class TranslateForm : Form
+            sealed class TranslateForm : FluentDialog
             {
                 public TranslateForm()
                 {
                     this.SuspendLayout();
                     this.CancelButton = btnCancel;
-                    this.Font = SystemFonts.MessageBoxFont;
                     this.SizeGripStyle = SizeGripStyle.Hide;
                     this.Text = AppString.Dialog.TranslateTool;
-                    this.ShowInTaskbar = this.MinimizeBox = false;
-                    this.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                     this.StartPosition = FormStartPosition.CenterParent;
                     this.InitializeComponents();
                     this.ResumeLayout();
@@ -325,40 +332,37 @@ namespace Rmemu.Controls
                 readonly TextBox txtDefault = new TextBox
                 {
                     Multiline = true,
-                    ReadOnly = true
+                    ReadOnly = true,
+                    BorderStyle = BorderStyle.None,
+                    BackColor = FluentTheme.Surface
                 };
                 readonly TextBox txtOld = new TextBox
                 {
                     Multiline = true,
-                    ReadOnly = true
+                    ReadOnly = true,
+                    BorderStyle = BorderStyle.None,
+                    BackColor = FluentTheme.Surface
                 };
                 readonly TextBox txtNew = new TextBox
                 {
-                    Multiline = true
+                    Multiline = true,
+                    BorderStyle = BorderStyle.None,
+                    BackColor = FluentTheme.Surface
                 };
-                readonly ComboBox cmbSections = new ComboBox
+                readonly FluentSelect cmbSections = new FluentSelect();
+                readonly FluentSelect cmbKeys = new FluentSelect();
+                readonly FluentButton btnBrowse = new FluentButton
                 {
-                    DropDownStyle = ComboBoxStyle.DropDownList
+                    Text = AppString.Dialog.Browse, AutoFit = false, Width = 88.DpiZoom(), Height = 32.DpiZoom()
                 };
-                readonly ComboBox cmbKeys = new ComboBox
+                readonly FluentButton btnSave = new FluentButton
                 {
-                    DropDownStyle = ComboBoxStyle.DropDownList
+                    Text = AppString.Menu.Save, AutoFit = false, Width = 88.DpiZoom(), Height = 32.DpiZoom(), Primary = true
                 };
-                readonly Button btnBrowse = new Button
-                {
-                    Text = AppString.Dialog.Browse,
-                    AutoSize = true
-                };
-                readonly Button btnSave = new Button
-                {
-                    Text = AppString.Menu.Save,
-                    AutoSize = true
-                };
-                readonly Button btnCancel = new Button
+                readonly FluentButton btnCancel = new FluentButton
                 {
                     DialogResult = DialogResult.Cancel,
-                    Text = ResourceString.Cancel,
-                    AutoSize = true
+                    Text = ResourceString.Cancel, AutoFit = false, Width = 88.DpiZoom(), Height = 32.DpiZoom()
                 };
 
                 static TranslateForm()
@@ -379,8 +383,8 @@ namespace Rmemu.Controls
 
                 static readonly IniWriter ReferentialWirter = new IniWriter();
 
-                private string Section => cmbSections.Text;
-                private string Key => cmbKeys.Text;
+                private string Section => cmbSections.SelectedIndex < 0 ? null : cmbSections.Items[cmbSections.SelectedIndex].ToString();
+                private string Key => cmbKeys.SelectedIndex < 0 ? null : cmbKeys.Items[cmbKeys.SelectedIndex].ToString();
 
                 private void InitializeComponents()
                 {
@@ -393,14 +397,13 @@ namespace Rmemu.Controls
                     txtNew.SetAutoShowScroll(ScrollBars.Vertical);
                     txtDefault.CanSelectAllWhenReadOnly();
                     txtOld.CanSelectAllWhenReadOnly();
-                    cmbSections.AutosizeDropDownWidth();
-                    cmbKeys.AutosizeDropDownWidth();
 
                     int a = 20.DpiZoom();
+                    int top0 = this.CaptionHeight;
 
-                    lblSections.Top = lblSections.Left = cmbSections.Top = lblKeys.Left
+                    lblSections.Left = cmbSections.Left = lblKeys.Left
                         = lblDefault.Left = lblOld.Left = lblNew.Left = btnBrowse.Left = a;
-
+                    lblSections.Top = cmbSections.Top = top0 + a;
                     lblKeys.Top = cmbKeys.Top = cmbSections.Bottom + a;
                     lblDefault.Top = txtDefault.Top = cmbKeys.Bottom + a;
                     txtDefault.Height = txtOld.Height = txtNew.Height = 4 * a;
@@ -411,35 +414,39 @@ namespace Rmemu.Controls
                     int w = ws.Max();
 
                     cmbSections.Left = cmbKeys.Left = txtDefault.Left = txtOld.Left = txtNew.Left = w + 2 * a;
+                    lblOld.Left = lblNew.Left = a;
 
                     this.Resize += (sender, e) =>
                     {
-                        txtDefault.Height = txtOld.Height = txtNew.Height
-                            = (this.ClientSize.Height - h - 7 * a) / 3;
+                        int contentHeight = Math.Max(1, this.ClientSize.Height - top0);
+                        int textHeight = Math.Max(30, (contentHeight - h - 7 * a) / 3);
+                        txtDefault.Height = txtOld.Height = txtNew.Height = textHeight;
 
                         lblOld.Top = txtOld.Top = txtDefault.Bottom + a;
                         lblNew.Top = txtNew.Top = txtOld.Bottom + a;
                         btnBrowse.Top = btnSave.Top = btnCancel.Top = txtNew.Bottom + a;
 
-                        cmbSections.Width = cmbKeys.Width = txtDefault.Width = txtOld.Width = txtNew.Width
-                            = this.ClientSize.Width - (w + 3 * a);
+                        int width = Math.Max(60, this.ClientSize.Width - (w + 3 * a));
+                        cmbSections.Width = cmbKeys.Width = txtDefault.Width = txtOld.Width = txtNew.Width = width;
 
                         btnCancel.Left = this.ClientSize.Width - btnCancel.Width - a;
                         btnSave.Left = btnCancel.Left - btnSave.Width - a;
                         btnBrowse.Left = btnSave.Left - btnBrowse.Width - a;
                     };
-                    this.ClientSize = new Size(w + 23 * a, h + 3 * 4 * a + 7 * a);
+                    this.ClientSize = new Size(w + 23 * a, top0 + h + 3 * 4 * a + 7 * a);
                     this.MinimumSize = this.Size;
 
-                    cmbSections.Items.AddRange(AppString.DefLangReader.Sections);
+                    cmbSections.Items.AddRange(AppString.DefLangReader.Sections.Cast<object>().ToArray());
                     cmbSections.SelectedIndexChanged += (sender, e) =>
                     {
+                        if(cmbSections.SelectedIndex < 0) return;
                         cmbKeys.Items.Clear();
-                        cmbKeys.Items.AddRange(AppString.DefLangReader.GetSectionKeys(Section));
+                        cmbKeys.Items.AddRange(AppString.DefLangReader.GetSectionKeys(Section).Cast<object>().ToArray());
                         cmbKeys.SelectedIndex = 0;
                     };
                     cmbKeys.SelectedIndexChanged += (sender, e) =>
                     {
+                        if(cmbKeys.SelectedIndex < 0) return;
                         txtDefault.Text = AppString.DefLangReader.GetValue(Section, Key).Replace("\\r", "\r").Replace("\\n", "\n");
                         txtOld.Text = ReferentialWirter.GetValue(Section, Key).Replace("\\r", "\r").Replace("\\n", "\n");
                         txtNew.Text = EditingDic[Section][Key].Replace("\\r", "\r").Replace("\\n", "\n");

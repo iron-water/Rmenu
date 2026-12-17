@@ -218,6 +218,17 @@ namespace Rmemu.Controls
             TsiFileProperties = new FilePropertiesMenuItem(this);
             TsiDeleteMe = new DeleteMeMenuItem(this);
 
+            TsiChangeCommand.Click += (sender, e) =>
+            {
+                if(TsiChangeCommand.ChangeCommand(ShellLink))
+                {
+                    Image = this.ItemImage;
+                }
+            };
+        }
+
+        protected override void BuildContextMenu()
+        {
             ContextMenuStrip.Items.AddRange(new ToolStripItem[] { TsiChangeText, new ToolStripSeparator(),
                 TsiChangeIcon, new ToolStripSeparator(), TsiAdministrator, new ToolStripSeparator(),
                 TsiDetails, new ToolStripSeparator(), TsiDeleteMe });
@@ -226,14 +237,6 @@ namespace Rmemu.Controls
                 TsiChangeCommand, TsiFileProperties, TsiFileLocation });
 
             ContextMenuStrip.Opening += (sender, e) => TsiChangeCommand.Visible = IsShortcut;
-
-            TsiChangeCommand.Click += (sender, e) =>
-            {
-                if(TsiChangeCommand.ChangeCommand(ShellLink))
-                {
-                    Image = this.ItemImage;
-                }
-            };
         }
 
         protected override void Dispose(bool disposing)

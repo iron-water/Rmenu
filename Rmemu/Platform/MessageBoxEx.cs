@@ -1,4 +1,6 @@
-﻿using Rmemu.Methods;
+﻿using Rmemu.Controls;
+using Rmemu.Methods;
+using Rmemu.Ui;
 using System;
 using System.Drawing;
 using System.Windows.Forms;
@@ -49,18 +51,15 @@ namespace Rmemu.Platform
             }
         }
 
-        sealed class MessageBoxForm : Form
+        sealed class MessageBoxForm : FluentDialog
         {
             private MessageBoxForm(string text, string caption, bool canMoveParent)
             {
                 lblText.Text = text;
                 this.Text = caption;
                 this.CanMoveParent = canMoveParent;
-                this.Font = SystemFonts.MessageBoxFont;
-                this.ShowIcon = this.ShowInTaskbar = false;
-                this.MaximizeBox = this.MinimizeBox = false;
-                this.FormBorderStyle = FormBorderStyle.FixedSingle;
-                this.StartPosition = FormStartPosition.CenterParent;
+                //字体与无边框窗框由 FluentDialog 提供，不再改成 SystemFonts.MessageBoxFont，
+                //否则主题接管字体后标签高度会变化，而下方算好的尺寸不会跟着变。
             }
 
             public MessageBoxForm(string text, string caption,
@@ -68,7 +67,8 @@ namespace Rmemu.Platform
                 string defaultResult, bool canMoveParent, bool closeBox) : this(text, caption, canMoveParent)
             {
                 this.CloseBox = closeBox;
-                this.InitializeComponents(buttonTexts, boxImage);
+                //默认/确认按钮画成强调色（旧消息框里就是预获焦点的那个按钮）。
+                this.InitializeComponents(buttonTexts, boxImage, Array.IndexOf(buttonTexts, defaultResult));
                 foreach(Button button in flpButtons.Controls)
                 {
                     button.Click += (sender, e) =>
@@ -122,7 +122,10 @@ namespace Rmemu.Platform
                     case MessageBoxIcon.Information:
                         boxImage = MessageBoxImage.Information; break;
                 }
-                this.InitializeComponents(buttonTexts, boxImage);
+                //没指定默认按钮时，把确认类按钮（OK/Yes）画成强调色。
+                int primary = Array.IndexOf(buttonResults, defaultResult);
+                if(primary < 0) primary = Array.FindIndex(buttonResults, r => r == DialogResult.OK || r == DialogResult.Yes);
+                this.InitializeComponents(buttonTexts, boxImage, primary);
                 //按钮文案已本地化，语义靠下标对应的 DialogResult 而不是按文字匹配。
                 int buttonIndex = 0;
                 foreach(Button button in flpButtons.Controls)
@@ -147,23 +150,22 @@ namespace Rmemu.Platform
                 this.CloseBox = this.CancelButton != null;
             }
 
-            private void InitializeComponents(string[] buttonTexts, Image boxImage)
+            private void InitializeComponents(string[] buttonTexts, Image boxImage, int primaryIndex)
             {
                 this.SuspendLayout();
                 int w1 = 36.DpiZoom();
-                Size buttonSize = new Size(75, 27).DpiZoom();
                 for(int i = 0; i < buttonTexts.Length; i++)
                 {
-                    Button button = new Button
+                    //先把宽度定成 WinUI 的最小按钮宽度，AutoFit 再按文案把按钮撑到不截断。
+                    var button = new FluentButton
                     {
+                        Width = 88.DpiZoom(),
+                        Height = 32.DpiZoom(),
                         Margin = new Padding(12, 0, 0, 0).DpiZoom(),
                         Text = buttonTexts[i],
+                        Primary = i == primaryIndex,
                         Parent = flpButtons,
-                        AutoSize = true,
                     };
-                    button.Width = Math.Max(buttonSize.Width, button.Width);
-                    button.Height = Math.Max(buttonSize.Height, button.Height);
-                    buttonSize = button.Size;
                     w1 += button.Width + button.Margin.Horizontal;
                 }
                 picIcon.Image = boxImage;
@@ -182,7 +184,8 @@ namespace Rmemu.Platform
                 int w2 = lblText.Right + picIcon.Left;
                 int w = Math.Max(w1, w2);
                 int h = pnlInfo.Height + flpButtons.Height;
-                this.ClientSize = new Size(w, h);
+                //标题条和 1px 边框由 FluentDialog 占用，正文区要额外让出这段高度。
+                this.ClientSize = new Size(w + Padding.Horizontal, h + CaptionHeight + Padding.Vertical);
                 this.ResumeLayout();
             }
 
@@ -191,12 +194,12 @@ namespace Rmemu.Platform
                 FlowDirection = FlowDirection.RightToLeft,
                 Padding = new Padding(12.DpiZoom()),
                 Dock = DockStyle.Bottom,
-                Height = 50.DpiZoom(),
+                Height = 56.DpiZoom(),
                 WrapContents = false,
             };
             readonly Panel pnlInfo = new Panel
             {
-                BackColor = Color.White,
+                BackColor = FluentTheme.Surface,//正文区用卡片底色，不写死亮色
                 Dock = DockStyle.Top,
             };
             readonly PictureBox picIcon = new PictureBox
@@ -210,18 +213,17 @@ namespace Rmemu.Platform
                 AutoSize = true,
             };
 
-            readonly bool CloseBox = true;//关闭按钮可用性
             readonly bool CanMoveParent = true;//可移动父窗体
 
-            protected override CreateParams CreateParams
+            protected override void OnKeyDown(KeyEventArgs e)
             {
-                get
+                //关闭按钮不可用时（CloseBox = false）Esc 也不关闭窗体，旧实现靠系统菜单的 CP_NOCLOSE_BUTTON 达到同样效果。
+                if(e.KeyCode == Keys.Escape && !CloseBox)
                 {
-                    const int CP_NOCLOSE_BUTTON = 0x200;
-                    CreateParams cp = base.CreateParams;
-                    if(!CloseBox) cp.ClassStyle |= CP_NOCLOSE_BUTTON; //禁用关闭按钮
-                    return cp;
+                    e.Handled = true;
+                    return;
                 }
+                base.OnKeyDown(e);
             }
 
             protected override void OnLoad(EventArgs e)

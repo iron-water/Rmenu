@@ -92,12 +92,15 @@ namespace Rmemu.Controls
             TsiRegLocation = new RegLocationMenuItem(this);
             TsiHandleGuid = new HandleGuidMenuItem(this);
 
+            TsiDelete.Click += (sender, e) => DeleteMe();
+        }
+
+        protected override void BuildContextMenu()
+        {
             ContextMenuStrip.Items.AddRange(new ToolStripItem[] {TsiHandleGuid,
                 new ToolStripSeparator(), TsiDetails, new ToolStripSeparator(), TsiDelete });
             TsiDetails.DropDownItems.AddRange(new ToolStripItem[] { TsiSearch,
-                new ToolStripSeparator(), TsiFileProperties, TsiFileLocation, TsiRegLocation});
-
-            TsiDelete.Click += (sender, e) => DeleteMe();
+                new ToolStripSeparator(), TsiFileProperties, TsiFileLocation, TsiRegLocation });
         }
 
         public void DeleteMe()

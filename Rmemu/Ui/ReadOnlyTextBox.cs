@@ -1,4 +1,4 @@
-﻿using Rmemu.Platform;
+using Rmemu.Platform;
 using System;
 using System.Drawing;
 using System.Windows.Forms;
@@ -10,7 +10,7 @@ namespace Rmemu.Ui
         public ReadOnlyTextBox()
         {
             this.Font = FluentTheme.BodyFont;
-            this.BorderStyle = BorderStyle.FixedSingle;
+            this.BorderStyle = BorderStyle.None;
             this.HideSelection = false;
             this.ReadOnly = true;
             this.Multiline = true;

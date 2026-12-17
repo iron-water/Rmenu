@@ -64,7 +64,7 @@ namespace Rmemu.Controls
             btnPath.MouseDown += (sender, e) => ExternalProgram.OpenDirectory(SendToPath);
             item.AddCtr(btnPath);
             this.InsertItem(item, 1);
-            item.ContextMenuStrip = new ContextMenuStrip();
+            item.ContextMenuStrip = new FluentMenu();
             ToolStripMenuItem tsiRestoreDefault = new ToolStripMenuItem(AppString.Menu.RestoreDefault);
             item.ContextMenuStrip.Items.Add(tsiRestoreDefault);
             tsiRestoreDefault.Enabled = Directory.Exists(DefaultSendToPath) && Directory.Exists(SendToPath);

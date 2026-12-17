@@ -228,6 +228,10 @@ namespace Rmemu.Controls
                 ToolTipBox.SetToolTip(ChkVisible, AppString.Tip.LockNewMenu);
                 TsiSearch = new WebSearchMenuItem(this);
                 TsiRegLocation = new RegLocationMenuItem(this);
+            }
+
+            protected override void BuildContextMenu()
+            {
                 this.ContextMenuStrip.Items.AddRange(new ToolStripItem[]
                     { TsiSearch, new ToolStripSeparator(), TsiRegLocation });
             }

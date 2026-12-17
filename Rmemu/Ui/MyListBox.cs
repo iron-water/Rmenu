@@ -1,4 +1,4 @@
-using Rmemu.Controls;
+﻿using Rmemu.Controls;
 using Rmemu.Platform;
 using System;
 using System.Collections.Generic;
@@ -9,6 +9,65 @@ using System.Windows.Forms;
 
 namespace Rmemu.Ui
 {
+    /// <summary>
+    /// 批量装载作用域：装载列表时（切页、打开对话框）暂停逐项布局与逐项主题套用，
+    /// 结束时统一设行宽、统一套主题、只做一次布局。避免 N 行 × 多次重排的卡顿。
+    /// </summary>
+    internal static class UiBatch
+    {
+        private static int depth;
+        private static readonly List<MyList> lists = new List<MyList>();
+        private static readonly List<Control> deferredTheme = new List<Control>();
+        internal static bool Active => depth > 0;
+
+        internal static void Register(MyList list)
+        {
+            if(list == null || lists.Contains(list)) return;
+            lists.Add(list);
+            list.SuspendLayout();
+            if(list.Owner != null && !list.Owner.IsDisposed) list.Owner.SuspendLayout();
+        }
+
+        internal static void DeferTheme(Control control)
+        {
+            if(control != null) deferredTheme.Add(control);
+        }
+
+        internal static IDisposable Begin()
+        {
+            depth++;
+            return new Scope();
+        }
+
+        private sealed class Scope : IDisposable
+        {
+            private bool disposed;
+            public void Dispose()
+            {
+                if(disposed) return;
+                disposed = true;
+                if(--depth > 0) return;
+                Flush();
+            }
+        }
+
+        private static void Flush()
+        {
+            MyList[] pendingLists = lists.ToArray();
+            Control[] pendingTheme = deferredTheme.ToArray();
+            lists.Clear();
+            deferredTheme.Clear();
+            foreach(MyList list in pendingLists)
+            {
+                if(list.IsDisposed) continue;
+                list.ResumeLayout(true);
+                if(list.Owner != null && !list.Owner.IsDisposed) list.Owner.ResumeLayout(true);
+            }
+            foreach(Control control in pendingTheme)
+                if(control != null && !control.IsDisposed) FluentTheme.ApplyDeferred(control);
+        }
+    }
+
     public class MyListBox : Panel
     {
         public MyListBox()
@@ -24,9 +83,17 @@ namespace Rmemu.Ui
         }
     }
 
-    public class MyList : FlowLayoutPanel
+    /// <summary>
+    /// 纵向堆叠列表：自绘排版代替 FlowLayoutPanel（后者每次子项尺寸变化都会整表重排并级联触发行布局）。
+    /// 行宽 = 列表可用宽 − 行 Margin；行高由行自己算（MyListItem.OnLayout），列表只负责按顺序堆叠并报告总高，
+    /// 由 AutoScroll 父容器（MyListBox）据此更新滚动范围。
+    /// </summary>
+    public class MyList : Panel
     {
         private MyListBox resizeOwner;
+        private bool layingOut;
+        private bool layoutPending;
+
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public MyListBox Owner
         {
@@ -36,12 +103,8 @@ namespace Rmemu.Ui
         public MyList(MyListBox owner) : this() { Owner = owner; }
         public MyList()
         {
-            AutoSize = true;
-            WrapContents = false;
-            FlowDirection = FlowDirection.TopDown;
             Dock = DockStyle.Top;
             DoubleBuffered = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
             BackColor = FluentTheme.Background;
             Font = FluentTheme.BodyFont;
         }
@@ -52,7 +115,7 @@ namespace Rmemu.Ui
             base.OnParentChanged(e);
             resizeOwner = Owner;
             if(resizeOwner != null) resizeOwner.Resize += OnOwnerResize;
-            ResizeItems();
+            PerformLayout();
         }
         protected override void Dispose(bool disposing)
         {
@@ -63,23 +126,60 @@ namespace Rmemu.Ui
             }
             base.Dispose(disposing);
         }
-        private void OnOwnerResize(object sender, EventArgs e) => ResizeItems();
-        private void ResizeItems()
+        private void OnOwnerResize(object sender, EventArgs e) => PerformLayout();
+
+        protected override void OnLayout(LayoutEventArgs levent)
         {
-            if(Owner == null) return;
-            foreach(Control item in Controls)
-                item.Width = Math.Max(0, Owner.ClientSize.Width - Owner.Padding.Horizontal - Padding.Horizontal - item.Margin.Horizontal);
+            // 行宽/行高变化会回调到这里：排队后统一重排，避免递归。
+            if(layingOut) { layoutPending = true; return; }
+            layingOut = true;
+            try
+            {
+                int guard = 0;
+                do
+                {
+                    layoutPending = false;
+                    StackItems();
+                } while(layoutPending && ++guard < 8);
+            }
+            finally { layingOut = false; }
+            base.OnLayout(levent);
         }
+
+        private void StackItems()
+        {
+            // 逐项定位时挂起 AutoScroll 父容器的布局：否则每次改子项位置都会触发整块滚动区重算（O(n²)）。
+            MyListBox owner = Owner;
+            bool suspendOwner = owner != null && !owner.IsDisposed;
+            if(suspendOwner) owner.SuspendLayout();
+            try
+            {
+                int available = Math.Max(0, ClientSize.Width - Padding.Horizontal);
+                int y = Padding.Top;
+                foreach(Control item in Controls)
+                {
+                    if(!item.Visible) continue;
+                    int width = Math.Max(0, available - item.Margin.Horizontal);
+                    if(item.Width != width) item.Width = width; // 触发行自身重排（高度随之变化）
+                    int x = Padding.Left + item.Margin.Left;
+                    y += item.Margin.Top;
+                    var location = new Point(x, y);
+                    if(item.Location != location) item.Location = location;
+                    y += item.Height + item.Margin.Bottom;
+                }
+                int total = y + Padding.Bottom;
+                if(Height != total) Height = total; // AutoScroll 父容器据此更新滚动范围与滚动条
+            }
+            finally
+            {
+                if(suspendOwner) owner.ResumeLayout(true);
+            }
+        }
+
         protected override void OnControlAdded(ControlEventArgs e)
         {
             base.OnControlAdded(e);
-            if(e.Control is MyListItem item)
-            {
-                item.MouseEnter += OnItemMouseEnter;
-                // 只给新增项算宽度，避免每 Add 一项都全量 O(n) 重排（列表动辄上百行）。
-                if(Owner != null)
-                    item.Width = Math.Max(0, Owner.ClientSize.Width - Owner.Padding.Horizontal - Padding.Horizontal - item.Margin.Horizontal);
-            }
+            if(e.Control is MyListItem item) item.MouseEnter += OnItemMouseEnter;
         }
         protected override void OnControlRemoved(ControlEventArgs e)
         {
@@ -92,6 +192,11 @@ namespace Rmemu.Ui
         {
             foreach(Control item in Controls) item.ContextMenuStrip?.Close();
             base.OnMouseWheel(e);
+        }
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            PerformLayout();
         }
 
         private MyListItem hoveredItem;
@@ -114,6 +219,7 @@ namespace Rmemu.Ui
         public void AddItem(MyListItem item)
         {
             if(item == null) return;
+            if(UiBatch.Active) UiBatch.Register(this);
             Controls.Add(item);
         }
         public void AddItems(MyListItem[] items) => Array.ForEach(items, AddItem);
@@ -121,9 +227,13 @@ namespace Rmemu.Ui
         {
             SuspendLayout();
             try { items.ForEach(AddItem); }
-            finally { ResumeLayout(); }
+            finally { ResumeLayout(true); }
         }
-        public void SetItemIndex(MyListItem item, int newIndex) => Controls.SetChildIndex(item, newIndex);
+        public void SetItemIndex(MyListItem item, int newIndex)
+        {
+            Controls.SetChildIndex(item, newIndex);
+            PerformLayout();
+        }
         public int GetItemIndex(MyListItem item) => Controls.GetChildIndex(item);
         public void InsertItem(MyListItem item, int index)
         {
@@ -133,7 +243,9 @@ namespace Rmemu.Ui
         }
         public virtual void ClearItems()
         {
+            if(Controls.Count == 0) return;
             SuspendLayout();
+            if(Owner != null && !Owner.IsDisposed) Owner.SuspendLayout();
             try
             {
                 HoveredItem = null;
@@ -144,7 +256,11 @@ namespace Rmemu.Ui
                     item.Dispose();
                 }
             }
-            finally { ResumeLayout(); }
+            finally
+            {
+                ResumeLayout(true);
+                if(Owner != null && !Owner.IsDisposed) Owner.ResumeLayout(true);
+            }
         }
         public void SortItemByText()
         {
@@ -153,7 +269,7 @@ namespace Rmemu.Ui
             items.Sort(new TextComparer());
             SuspendLayout();
             for(int i = 0; i < items.Count; i++) Controls.SetChildIndex(items[i], i);
-            ResumeLayout();
+            ResumeLayout(true);
         }
         public class TextComparer : IComparer<MyListItem>
         {
@@ -164,8 +280,8 @@ namespace Rmemu.Ui
 
     /// <summary>
     /// 列表行：整个行只有一个窗口，背景/图标/文本/焦点环全部在 OnPaint 里自绘，
-    /// 仅动作控件（开关/按钮）是子窗口。之前每行 7 个 HWND（文本、图标、分隔线、
-    /// 动作 FlowLayoutPanel、滚动条占位 Panel），加载上百行时窗口句柄与布局风暴是卡顿主因。
+    /// 仅动作控件（开关/按钮）是子窗口。换行文本的测量与绘制结果按行缓存
+    /// （MeasureText/DrawText 带 WordBreak 时单次 3–20ms，每帧重算会明显卡顿）。
     /// </summary>
     public class MyListItem : Panel
     {
@@ -233,6 +349,70 @@ namespace Rmemu.Ui
             set { wrapText = value; PerformLayout(); Invalidate(); }
         }
 
+        // ---- 换行文本的测量缓存 ----
+        private string measuredText;
+        private int measuredWidth = -1;
+        private Font measuredFont;
+        private int measuredHeight;
+
+        private int MeasureWrappedHeight(int width)
+        {
+            string text = Text;
+            if(measuredHeight > 0 && measuredWidth == width && measuredText == text && ReferenceEquals(measuredFont, Font))
+                return measuredHeight;
+            measuredText = text;
+            measuredWidth = width;
+            measuredFont = Font;
+            measuredHeight = TextRenderer.MeasureText(text, Font, new Size(width, int.MaxValue),
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl).Height;
+            return measuredHeight;
+        }
+
+        // ---- 换行文本的离屏位图缓存（背景透明，悬停只换底色无需重排文字）----
+        private Bitmap wrappedBitmap;
+        private string wrappedText;
+        private int wrappedWidth = -1;
+        private Font wrappedFont;
+        private Color wrappedColor;
+
+        private void DrawWrappedText(Graphics g)
+        {
+            string text = Text;
+            int width = textBounds.Width;
+            if(wrappedBitmap == null || wrappedWidth != width || wrappedText != text
+                || !ReferenceEquals(wrappedFont, Font) || wrappedColor != ForeColor)
+            {
+                wrappedBitmap?.Dispose();
+                wrappedBitmap = null;
+                wrappedText = text;
+                wrappedWidth = width;
+                wrappedFont = Font;
+                wrappedColor = ForeColor;
+                int height = Math.Max(1, MeasureWrappedHeight(width));
+                var bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
+                using(Graphics bg = Graphics.FromImage(bitmap))
+                    TextRenderer.DrawText(bg, text, Font, new Rectangle(0, 0, width, height), ForeColor,
+                        TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl);
+                wrappedBitmap = bitmap;
+            }
+            if(wrappedBitmap == null) return;
+            int top = textBounds.Top + Math.Max(0, (textBounds.Height - wrappedBitmap.Height) / 2);
+            g.DrawImageUnscaled(wrappedBitmap, textBounds.Left, top);
+        }
+
+        // ---- 延迟菜单：菜单项在首次打开/查询时才构建 ----
+        private bool contextMenuBuilt;
+        /// <summary>首次访问菜单前调用：让子类在此时才把菜单项装进 ContextMenuStrip。</summary>
+        internal void EnsureContextMenu()
+        {
+            if(contextMenuBuilt) return;
+            contextMenuBuilt = true;
+            if(ContextMenuStrip == null) return;
+            BuildContextMenu();
+        }
+        /// <summary>子类重写：把构造期昂贵的菜单项装配移到这里。</summary>
+        protected virtual void BuildContextMenu() { }
+
         protected override void OnLayout(LayoutEventArgs levent)
         {
             if(arranging) return;
@@ -255,16 +435,13 @@ namespace Rmemu.Ui
                 int textLeft = showImage ? contentLeft + iconSize + gap : contentLeft;
                 bool stacked = actionWidth > 0 && ClientSize.Width - actionWidth - textLeft - gap < 180.DpiZoom();
                 int textWidth = Math.Max(1, ClientSize.Width - textLeft - Padding.Right - (stacked ? inset : actionWidth + gap));
-                int textHeight = WrapText
-                    ? TextRenderer.MeasureText(Text, Font, new Size(textWidth, int.MaxValue),
-                        TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl).Height
-                    : Font.Height;
+                int textHeight = WrapText ? MeasureWrappedHeight(textWidth) : Font.Height;
                 int contentHeight = Math.Max(showImage ? iconSize : 0, textHeight);
                 if(!stacked) contentHeight = Math.Max(contentHeight, actionHeight);
                 int requiredHeight = Math.Max(52.DpiZoom(), contentHeight + 24.DpiZoom()
                     + (stacked ? actionHeight + gap : 0));
                 if(!WrapText && stacked && !actionsStacked) unstackedHeight = Height;
-                if(WrapText || stacked) Height = requiredHeight;
+                if(WrapText || stacked) { if(Height != requiredHeight) Height = requiredHeight; }
                 else if(actionsStacked) Height = unstackedHeight;
                 actionsStacked = stacked;
                 int mainHeight = stacked ? Height - actionHeight - gap : Height;
@@ -279,7 +456,8 @@ namespace Rmemu.Ui
                     if(!action.Visible && Visible) continue;
                     cursor -= action.Width + action.Margin.Right;
                     int top = stacked ? mainHeight + (actionHeight - action.Height) / 2 : (Height - action.Height) / 2;
-                    action.Location = new Point(Math.Max(0, cursor), Math.Max(0, top));
+                    var location = new Point(Math.Max(0, cursor), Math.Max(0, top));
+                    if(action.Location != location) action.Location = location;
                 }
                 base.OnLayout(levent);
             }
@@ -308,6 +486,7 @@ namespace Rmemu.Ui
         {
             if(e.KeyCode == Keys.Apps || e.Shift && e.KeyCode == Keys.F10)
             {
+                EnsureContextMenu();
                 ContextMenuStrip?.Show(this, new Point(18.DpiZoom(), Height));
                 e.Handled = true;
             }
@@ -323,10 +502,13 @@ namespace Rmemu.Ui
         {
             bool selected = (Parent as MyList)?.HoveredItem == this;
             bool hc = SystemInformation.HighContrast;
-            BackColor = selected && hc ? SystemColors.Highlight : selected ? FluentTheme.Hover : FluentTheme.Surface;
-            ForeColor = !Enabled ? FluentTheme.Muted
+            Color background = selected && hc ? SystemColors.Highlight : selected ? FluentTheme.Hover : FluentTheme.Surface;
+            Color foreground = !Enabled ? FluentTheme.Muted
                 : selected && hc ? SystemColors.HighlightText : FluentTheme.Foreground;
-            foreach(Control action in actions) action.BackColor = BackColor;
+            if(BackColor != background) BackColor = background;
+            if(ForeColor != foreground) ForeColor = foreground;
+            foreach(Control action in actions)
+                if(action.BackColor != background) action.BackColor = background;
             Invalidate();
         }
         protected override void OnPaint(PaintEventArgs e)
@@ -357,10 +539,10 @@ namespace Rmemu.Ui
             }
             if(!string.IsNullOrEmpty(Text) && !textBounds.IsEmpty)
             {
-                TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter | TextFormatFlags.Left;
-                flags |= WrapText ? TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl
-                    : TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
-                TextRenderer.DrawText(g, Text, Font, textBounds, ForeColor, flags);
+                if(WrapText) DrawWrappedText(g);
+                else TextRenderer.DrawText(g, Text, Font, textBounds, ForeColor,
+                    TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter | TextFormatFlags.Left
+                    | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
             }
             if(Focused && ShowFocusCues)
                 FluentPaint.DrawFocusRing(g, new Rectangle(2.DpiZoom(), 2.DpiZoom(),
@@ -404,6 +586,8 @@ namespace Rmemu.Ui
         {
             if(disposing)
             {
+                wrappedBitmap?.Dispose();
+                wrappedBitmap = null;
                 ContextMenuStrip menu = ContextMenuStrip;
                 ContextMenuStrip = null;
                 menu?.Dispose();

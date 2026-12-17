@@ -31,7 +31,7 @@ namespace Rmemu.Controls
             }
         }
 
-        public sealed class ShellStoreForm : Form
+        public sealed class ShellStoreForm : FluentDialog
         {
             public string ShellPath { get; private set; }
             public Func<string, bool> Filter { get; private set; }
@@ -44,12 +44,7 @@ namespace Rmemu.Controls
                 this.ShellPath = shellPath;
                 this.AcceptButton = btnOK;
                 this.CancelButton = btnCancel;
-                this.Font = SystemFonts.MessageBoxFont;
-                this.SizeGripStyle = SizeGripStyle.Hide;
-                this.ShowIcon = this.ShowInTaskbar = false;
-                this.MinimizeBox = this.MaximizeBox = false;
-                this.StartPosition = FormStartPosition.CenterParent;
-                this.MinimumSize = this.Size = new Size(652, 422).DpiZoom();
+                this.MinimumSize = this.Size = new Size(652.DpiZoom(), 422.DpiZoom() + CaptionHeight);
                 this.Text = isReference ? AppString.Dialog.CheckReference : AppString.Dialog.CheckCopy;
                 btnOK.Click += (sender, e) => GetSelectedItems();
                 chkSelectAll.Click += (sender, e) =>
@@ -72,35 +67,40 @@ namespace Rmemu.Controls
             {
                 BackColor = Color.FromArgb(200, 200, 200)
             };
-            readonly Button btnOK = new Button
+            readonly FluentButton btnOK = new FluentButton
             {
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
                 DialogResult = DialogResult.OK,
                 Text = ResourceString.OK,
-                AutoSize = true
+                Primary = true,
+                AutoFit = false,
+                Width = 88.DpiZoom(),
+                Height = 32.DpiZoom()
             };
-            readonly Button btnCancel = new Button
+            readonly FluentButton btnCancel = new FluentButton
             {
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
                 DialogResult = DialogResult.Cancel,
                 Text = ResourceString.Cancel,
-                AutoSize = true
+                AutoFit = false,
+                Width = 88.DpiZoom(),
+                Height = 32.DpiZoom()
             };
-            readonly CheckBox chkSelectAll = new CheckBox
+            readonly FluentCheckBox chkSelectAll = new FluentCheckBox
             {
                 Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
                 Text = AppString.Dialog.SelectAll,
-                Cursor = Cursors.Hand,
-                AutoSize = true
+                Cursor = Cursors.Hand
             };
 
             private void InitializeComponents()
             {
                 this.Controls.AddRange(new Control[] { listBox, pnlBorder, btnOK, btnCancel, chkSelectAll });
                 int a = 20.DpiZoom();
-                listBox.Location = new Point(a, a);
-                pnlBorder.Location = new Point(a - 1, a - 1);
-                chkSelectAll.Top = btnOK.Top = btnCancel.Top = this.ClientSize.Height - btnCancel.Height - a;
+                listBox.Location = new Point(a, a + CaptionHeight);//正文从标题条下方开始
+                pnlBorder.Location = new Point(a - 1, a - 1 + CaptionHeight);
+                btnOK.Top = btnCancel.Top = this.ClientSize.Height - btnCancel.Height - a;
+                chkSelectAll.Top = btnCancel.Top + (btnCancel.Height - chkSelectAll.Height) / 2;
                 btnCancel.Left = this.ClientSize.Width - btnCancel.Width - a;
                 btnOK.Left = btnCancel.Left - btnOK.Width - a;
                 chkSelectAll.Left = a;
@@ -111,7 +111,8 @@ namespace Rmemu.Controls
             {
                 base.OnResize(e);
                 listBox.Width = ClientSize.Width - 2 * listBox.Left;
-                listBox.Height = btnOK.Top - 2 * listBox.Top;
+                //下方间距与左右一致（listBox.Left == a），标题条占位不算在间距里。
+                listBox.Height = btnOK.Top - listBox.Top - listBox.Left;
                 pnlBorder.Width = listBox.Width + 2;
                 pnlBorder.Height = listBox.Height + 2;
             }
@@ -177,10 +178,9 @@ namespace Rmemu.Controls
             set => chkSelected.Checked = value;
         }
 
-        readonly CheckBox chkSelected = new CheckBox
+        readonly CheckBox chkSelected = new FluentCheckBox
         {
-            Cursor = Cursors.Hand,
-            AutoSize = true
+            Cursor = Cursors.Hand
         };
 
         public Action SelectedChanged;

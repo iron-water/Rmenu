@@ -182,18 +182,13 @@ namespace Rmemu.Controls.Interfaces
                 }
             }
 
-            sealed class AddGuidDicForm : Form
+            sealed class AddGuidDicForm : FluentDialog
             {
                 public AddGuidDicForm()
                 {
                     this.AcceptButton = btnOK;
                     this.CancelButton = btnCancel;
-                    this.Font = SystemFonts.MenuFont;
                     this.Text = AppString.Dialog.AddGuidDic;
-                    this.ShowIcon = this.ShowInTaskbar = false;
-                    this.MaximizeBox = this.MinimizeBox = false;
-                    this.FormBorderStyle = FormBorderStyle.FixedSingle;
-                    this.StartPosition = FormStartPosition.CenterParent;
                     InitializeComponents();
                 }
 
@@ -215,7 +210,7 @@ namespace Rmemu.Controls.Interfaces
                 public int ItemIconIndex { get; set; }
                 public bool IsDelete { get; private set; }
 
-                readonly TextBox txtName = new TextBox();
+                readonly TextBox txtName = new FluentTextBox();
                 readonly Label lblName = new Label
                 {
                     Text = AppString.Dialog.ItemText,
@@ -230,35 +225,45 @@ namespace Rmemu.Controls.Interfaces
                 {
                     Size = SystemInformation.IconSize
                 };
-                readonly Button btnBrowse = new Button
+                readonly FluentButton btnBrowse = new FluentButton
                 {
                     Text = AppString.Dialog.Browse,
-                    AutoSize = true
+                    AutoFit = false,
+                    Width = 88.DpiZoom(),
+                    Height = 32.DpiZoom()
                 };
-                readonly Button btnOK = new Button
+                readonly FluentButton btnOK = new FluentButton
                 {
                     Text = ResourceString.OK,
                     DialogResult = DialogResult.OK,
-                    AutoSize = true
+                    Primary = true,
+                    AutoFit = false,
+                    Width = 88.DpiZoom(),
+                    Height = 32.DpiZoom()
                 };
-                readonly Button btnCancel = new Button
+                readonly FluentButton btnCancel = new FluentButton
                 {
                     Text = ResourceString.Cancel,
                     DialogResult = DialogResult.Cancel,
-                    AutoSize = true
+                    AutoFit = false,
+                    Width = 88.DpiZoom(),
+                    Height = 32.DpiZoom()
                 };
-                readonly Button btnDelete = new Button
+                readonly FluentButton btnDelete = new FluentButton
                 {
                     Text = AppString.Dialog.DeleteGuidDic,
                     DialogResult = DialogResult.Cancel,
-                    AutoSize = true
+                    AutoFit = false,
+                    Width = 88.DpiZoom(),
+                    Height = 32.DpiZoom()
                 };
 
                 private void InitializeComponents()
                 {
                     this.Controls.AddRange(new Control[] { lblName, txtName, lblIcon, picIcon, btnBrowse, btnDelete, btnOK, btnCancel });
                     int a = 20.DpiZoom();
-                    lblName.Left = lblName.Top = lblIcon.Left = btnDelete.Left = txtName.Top = a;
+                    lblName.Left = lblIcon.Left = btnDelete.Left = a;
+                    lblName.Top = txtName.Top = a + CaptionHeight;//正文从标题条下方开始
                     txtName.Left = lblName.Right + a;
                     btnOK.Left = btnDelete.Right + a;
                     btnCancel.Left = btnOK.Right + a;

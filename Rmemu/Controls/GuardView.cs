@@ -22,8 +22,8 @@ namespace Rmemu.Controls
         public event Action OptionsChanged;
 
         private readonly Label statusLabel;
-        private readonly CheckBox watchCheck = new CheckBox { AutoSize = true, Text = AppString.W("GuardAutoWatch") };
-        private readonly CheckBox restoreCheck = new CheckBox { AutoSize = true, Text = AppString.W("GuardAutoRestore") };
+        private readonly FluentCheckBox watchCheck = new FluentCheckBox { AutoSize = true, Text = AppString.W("GuardAutoWatch") };
+        private readonly FluentCheckBox restoreCheck = new FluentCheckBox { AutoSize = true, Text = AppString.W("GuardAutoRestore") };
         private readonly FluentButton buildButton;
         private readonly FluentButton checkButton;
         private readonly FluentButton restoreButton;
@@ -46,8 +46,8 @@ namespace Rmemu.Controls
             restoreCheck.CheckedChanged += (s, e) => OptionsChanged?.Invoke();
             options.Controls.Add(watchCheck);
             options.Controls.Add(restoreCheck);
-            watchCheck.Margin = new Padding(0, 6, 24, 0).DpiZoom();
-            restoreCheck.Margin = new Padding(0, 6, 0, 0).DpiZoom();
+            watchCheck.Margin = new Padding(0, 4, 24, 0).DpiZoom();
+            restoreCheck.Margin = new Padding(0, 4, 0, 0).DpiZoom();
             header.Controls.Add(options);
             header.Controls.Add(buttons);
             header.Controls.Add(statusLabel);

@@ -6,14 +6,13 @@ using System.Windows.Forms;
 
 namespace Rmemu.Controls
 {
-    sealed class SubItemsForm : Form
+    sealed class SubItemsForm : FluentDialog
     {
         public SubItemsForm()
         {
             this.SuspendLayout();
-            this.StartPosition = FormStartPosition.CenterParent;
-            this.ShowInTaskbar = this.MaximizeBox = this.MinimizeBox = false;
-            this.MinimumSize = this.Size = new Size(646, 419).DpiZoom();
+            //标题条与 1px 窗框由 FluentDialog 占用，窗体总高要额外让出这段。
+            this.MinimumSize = this.Size = new Size(646.DpiZoom(), 419.DpiZoom() + CaptionHeight);
             this.Controls.AddRange(new Control[] { listBox, statusBar });
             statusBar.CanMoveForm();
             this.AddEscapeButton();

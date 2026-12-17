@@ -40,16 +40,14 @@ namespace Rmemu.Controls
             [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
             public string ScenePath { get; set; }//菜单所处环境路径，用于判断添加后缀
 
-            readonly RadioButton rdoSingle = new RadioButton
+            readonly RadioButton rdoSingle = new FluentRadioButton
             {
                 Text = AppString.Dialog.SingleMenu,
-                AutoSize = true,
                 Checked = true
             };
-            readonly RadioButton rdoMulti = new RadioButton
+            readonly RadioButton rdoMulti = new FluentRadioButton
             {
-                Text = AppString.Dialog.MultiMenu,
-                AutoSize = true
+                Text = AppString.Dialog.MultiMenu
             };
             readonly ShellExecuteCheckBox chkSE = new ShellExecuteCheckBox();
 

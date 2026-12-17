@@ -1,5 +1,6 @@
 ﻿using Microsoft.Win32;
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -9,6 +10,34 @@ namespace Rmemu.Platform
 {
     public static class ResourceIcon
     {
+        // 图标提取（ExtractIconEx/SHGetFileInfo）单次 2–10ms；列表行大量重复引用同一图标资源，必须缓存。
+        // 缓存保存母本 Icon，对外每次返回 Clone（调用方可能 Dispose）。
+        private static readonly object cacheGate = new object();
+        private static readonly Dictionary<string, Icon> iconCache = new Dictionary<string, Icon>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, bool> missCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+        private static Icon Cached(string key, Func<Icon> load)
+        {
+            lock(cacheGate)
+            {
+                if(iconCache.TryGetValue(key, out Icon hit)) return hit == null ? null : (Icon)hit.Clone();
+                if(missCache.ContainsKey(key)) return null;
+            }
+            Icon loaded = load();
+            lock(cacheGate)
+            {
+                if(iconCache.Count + missCache.Count > 1024)
+                {
+                    foreach(Icon master in iconCache.Values) master?.Dispose();
+                    iconCache.Clear();
+                    missCache.Clear();
+                }
+                if(loaded == null) missCache[key] = true;
+                else iconCache[key] = (Icon)loaded.Clone();
+            }
+            return loaded;
+        }
+
         [DllImport("shell32.dll", CharSet = CharSet.Auto)]
         private static extern int ExtractIconEx(string lpFileName, int nIconIndex, IntPtr[] phIconLarge, IntPtr[] phIconSmall, uint nIcons);
 
@@ -94,12 +123,17 @@ namespace Rmemu.Platform
         /// <returns>获取到的图标</returns>
         public static Icon GetIcon(string filePath, FileInfoFlags flags)
         {
-            SHFILEINFO info = new SHFILEINFO();
-            IntPtr hInfo = SHGetFileInfo(filePath, 0, ref info, (uint)Marshal.SizeOf(info), flags);
-            if(hInfo.Equals(IntPtr.Zero)) return null;
-            Icon icon = (Icon)Icon.FromHandle(info.hIcon).Clone();
-            DestroyIcon(info.hIcon); //释放资源
-            return icon;
+            if(filePath == null) return null;
+            string key = "sh|" + ((uint)flags) + "|" + filePath;
+            return Cached(key, () =>
+            {
+                SHFILEINFO info = new SHFILEINFO();
+                IntPtr hInfo = SHGetFileInfo(filePath, 0, ref info, (uint)Marshal.SizeOf(info), flags);
+                if(hInfo.Equals(IntPtr.Zero)) return null;
+                Icon icon = (Icon)Icon.FromHandle(info.hIcon).Clone();
+                DestroyIcon(info.hIcon); //释放资源
+                return icon;
+            });
         }
 
         /// <summary>获取指定位置的图标</summary>
@@ -151,27 +185,31 @@ namespace Rmemu.Platform
                 if(icon != null) return icon;
             }
 
-            IntPtr hInst = IntPtr.Zero;
-            IntPtr[] hIcons = new[] { IntPtr.Zero };
-            //iconIndex为负数就是指定资源标识符, 为正数就是该图标在资源文件中的顺序序号, 为-1时不能使用ExtractIconEx提取图标
-            if(iconIndex == -1)
+            string cacheKey = "ix|" + iconPath + "|" + iconIndex;
+            return Cached(cacheKey, () =>
             {
-                hInst = LoadIconResourceModule(iconPath);
-                if(hInst == IntPtr.Zero) return null;
-                hIcons[0] = LoadImage(hInst, "#1", 1, SystemInformation.IconSize.Width, SystemInformation.IconSize.Height, 0);
-            }
-            else ExtractIconEx(iconPath, iconIndex, hIcons, null, 1);
+                IntPtr hInst = IntPtr.Zero;
+                IntPtr[] hIcons = new[] { IntPtr.Zero };
+                //iconIndex为负数就是指定资源标识符, 为正数就是该图标在资源文件中的顺序序号, 为-1时不能使用ExtractIconEx提取图标
+                if(iconIndex == -1)
+                {
+                    hInst = LoadIconResourceModule(iconPath);
+                    if(hInst == IntPtr.Zero) return null;
+                    hIcons[0] = LoadImage(hInst, "#1", 1, SystemInformation.IconSize.Width, SystemInformation.IconSize.Height, 0);
+                }
+                else ExtractIconEx(iconPath, iconIndex, hIcons, null, 1);
 
-            try
-            {
-                if(hIcons[0] != IntPtr.Zero) icon = (Icon)Icon.FromHandle(hIcons[0]).Clone();
-            }
-            finally
-            {
-                if(hIcons[0] != IntPtr.Zero) DestroyIcon(hIcons[0]);
-                if(hInst != IntPtr.Zero) FreeLibrary(hInst);
-            }
-            return icon;
+                try
+                {
+                    if(hIcons[0] != IntPtr.Zero) return (Icon)Icon.FromHandle(hIcons[0]).Clone();
+                    return null;
+                }
+                finally
+                {
+                    if(hIcons[0] != IntPtr.Zero) DestroyIcon(hIcons[0]);
+                    if(hInst != IntPtr.Zero) FreeLibrary(hInst);
+                }
+            });
         }
 
         private const string ShellIconPath = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons";

@@ -14,11 +14,6 @@ namespace Rmemu.Controls
             this.AcceptButton = btnOK;
             this.CancelButton = btnCancel;
             this.Text = AppString.Other.NewItem;
-            this.Font = SystemFonts.MenuFont;
-            this.MaximizeBox = this.MinimizeBox = false;
-            this.ShowIcon = this.ShowInTaskbar = false;
-            this.StartPosition = FormStartPosition.CenterParent;
-            this.SizeGripStyle = SizeGripStyle.Hide;
             this.VerticalResizable = false;
             InitializeComponents();
         }
@@ -58,24 +53,31 @@ namespace Rmemu.Controls
             Text = AppString.Dialog.CommandArguments,
             AutoSize = true
         };
-        protected readonly TextBox txtText = new TextBox();
-        protected readonly TextBox txtFilePath = new TextBox();
-        protected readonly TextBox txtArguments = new TextBox();
-        protected readonly Button btnBrowse = new Button
+        protected readonly TextBox txtText = new FluentTextBox();
+        protected readonly TextBox txtFilePath = new FluentTextBox();
+        protected readonly TextBox txtArguments = new FluentTextBox();
+        protected readonly FluentButton btnBrowse = new FluentButton
         {
             Text = AppString.Dialog.Browse,
-            AutoSize = true
+            AutoFit = false,
+            Width = 88.DpiZoom(),
+            Height = 32.DpiZoom()
         };
-        protected readonly Button btnOK = new Button
+        protected readonly FluentButton btnOK = new FluentButton
         {
             Text = ResourceString.OK,
-            AutoSize = true
+            Primary = true,
+            AutoFit = false,
+            Width = 88.DpiZoom(),
+            Height = 32.DpiZoom()
         };
-        protected readonly Button btnCancel = new Button
+        protected readonly FluentButton btnCancel = new FluentButton
         {
             DialogResult = DialogResult.Cancel,
             Text = ResourceString.Cancel,
-            AutoSize = true
+            AutoFit = false,
+            Width = 88.DpiZoom(),
+            Height = 32.DpiZoom()
         };
 
         protected virtual void InitializeComponents()
@@ -84,7 +86,8 @@ namespace Rmemu.Controls
                 txtText, txtFilePath, txtArguments, btnBrowse, btnOK, btnCancel });
             int a = 20.DpiZoom();
             btnBrowse.Anchor = btnOK.Anchor = btnCancel.Anchor = AnchorStyles.Right | AnchorStyles.Top;
-            txtText.Top = lblText.Top = lblText.Left = lblCommand.Left = lblArguments.Left = a;
+            lblText.Left = lblCommand.Left = lblArguments.Left = a;
+            txtText.Top = lblText.Top = a + CaptionHeight;//正文从标题条下方开始
             btnBrowse.Top = txtFilePath.Top = lblCommand.Top = txtText.Bottom + a;
             lblArguments.Top = txtArguments.Top = txtFilePath.Bottom + a;
             btnOK.Top = btnCancel.Top = txtArguments.Bottom + a;

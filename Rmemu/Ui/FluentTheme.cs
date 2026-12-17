@@ -1,9 +1,11 @@
-﻿using Rmemu.Platform;
+using Rmemu.Controls;
+using Rmemu.Platform;
 using Microsoft.Win32;
 using Rmemu.Methods;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -237,7 +239,13 @@ namespace Rmemu.Ui
             });
         }
 
-        private static void OnControlAdded(object sender, ControlEventArgs e) => ApplyTree(e.Control);
+        private static void OnControlAdded(object sender, ControlEventArgs e)
+        {
+            // 批量装载列表时延后到 UiBatch 结束时统一套主题，避免逐行逐控件重刷。
+            if(UiBatch.Active) UiBatch.DeferTheme(e.Control);
+            else ApplyTree(e.Control);
+        }
+        internal static void ApplyDeferred(Control control) => ApplyTree(control);
         private static void OnControlEnabledChanged(object sender, EventArgs e)
         {
             Control control = (Control)sender;
@@ -358,6 +366,8 @@ namespace Rmemu.Ui
             e.DrawFocusRectangle();
         }
 
+        internal static ToolStripRenderer MenuRenderer => menuRenderer;
+
         private static void OnMenuItemAdded(object sender, ToolStripItemEventArgs e) => ApplyMenuItem(e.Item);
         private static void ApplyMenu(ToolStrip menu)
         {
@@ -365,6 +375,7 @@ namespace Rmemu.Ui
             menu.BackColor = Surface;
             menu.ForeColor = Foreground;
             menu.Font = uiFont;
+            if(menu is ToolStripDropDown dropDown) StylePopup(dropDown);
             foreach(ToolStripItem item in menu.Items) ApplyMenuItem(item);
         }
         private static void ApplyMenuItem(ToolStripItem item)
@@ -380,7 +391,40 @@ namespace Rmemu.Ui
             if(item is ToolStripControlHost host) ApplyTree(host.Control);
         }
         private static void OnDropDownOpening(object sender, EventArgs e)
-            => ApplyTree(((ToolStripDropDownItem)sender).DropDown);
+        {
+            ToolStripDropDown dropDown = ((ToolStripDropDownItem)sender).DropDown;
+            ApplyTree(dropDown);
+            StylePopup(dropDown);
+        }
+
+        /// <summary>把子菜单/弹出菜单也做成 WinUI 风：去掉图标栏、保留勾选列、圆角弹窗。</summary>
+        private static void StylePopup(ToolStripDropDown dropDown)
+        {
+            if(dropDown == null || dropDown.IsDisposed) return;
+            if(dropDown is ToolStripDropDownMenu menu && !(dropDown is FluentMenu))
+            {
+                menu.ShowImageMargin = false;
+                menu.ShowCheckMargin = true;
+                Padding popupPadding = new Padding(4, 4, 4, 4).DpiZoom();
+                if(dropDown.Padding != popupPadding) dropDown.Padding = popupPadding;
+            }
+            dropDown.SizeChanged -= OnPopupSizeChanged;
+            dropDown.SizeChanged += OnPopupSizeChanged;
+            if(dropDown.IsHandleCreated) WindowFrame.ApplyPopup(dropDown.Handle);
+            RoundPopup(dropDown);
+        }
+        private static void OnPopupSizeChanged(object sender, EventArgs e) => RoundPopup(sender as ToolStripDropDown);
+        private static void RoundPopup(ToolStripDropDown dropDown)
+        {
+            if(dropDown == null || dropDown.IsDisposed || SystemInformation.HighContrast) return;
+            if(dropDown.Width <= 0 || dropDown.Height <= 0) return;
+            try
+            {
+                using(GraphicsPath path = FluentCard.Rounded(new Rectangle(0, 0, dropDown.Width, dropDown.Height), 8.DpiZoom()))
+                    dropDown.Region = new Region(path);
+            }
+            catch(ArgumentException) { }
+        }
 
         private static void ApplyNativeTheme(Control control, Binding binding)
         {
@@ -391,11 +435,7 @@ namespace Rmemu.Ui
             binding.NativeDark = IsDark;
             if(control is Form)
             {
-                int dark = IsDark ? 1 : 0;
-                if(DwmSetWindowAttribute(control.Handle, 20, ref dark, sizeof(int)) != 0)
-                    DwmSetWindowAttribute(control.Handle, 19, ref dark, sizeof(int));
-                int corner = SystemInformation.HighContrast ? 1 : 2;
-                DwmSetWindowAttribute(control.Handle, 33, ref corner, sizeof(int));
+                WindowFrame.Apply(control.Handle);
             }
             if(control is ComboBox)
             {
@@ -408,14 +448,57 @@ namespace Rmemu.Ui
                 SetWindowTheme(control.Handle, IsDark ? "DarkMode_Explorer" : "Explorer", null);
         }
 
-        [DllImport("dwmapi.dll")]
-        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
         private static extern int SetWindowTheme(IntPtr hwnd, string subAppName, string subIdList);
 
         private sealed class FluentMenuRenderer : ToolStripProfessionalRenderer
         {
             public FluentMenuRenderer() : base(new FluentColors()) { RoundedEdges = false; }
+
+            protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+            {
+                e.Graphics.Clear(Surface);
+            }
+            protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+            {
+                // 圆角 8px 的细描边（菜单窗体另有圆角 Region 裁边）。
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                int width = Math.Max(2, e.AffectedBounds.Width);
+                int height = Math.Max(2, e.AffectedBounds.Height);
+                Rectangle bounds = new Rectangle(0, 0, width - 1, height - 1);
+                using(GraphicsPath path = FluentCard.Rounded(bounds, 8.DpiZoom()))
+                using(Pen pen = new Pen(Border)) g.DrawPath(pen, path);
+                g.SmoothingMode = SmoothingMode.Default;
+            }
+            protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+            protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+            {
+                if(!e.Item.Selected || !e.Item.Enabled) return;
+                Graphics g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle bounds = new Rectangle(e.Item.Bounds.X, e.Item.Bounds.Y + 1, e.Item.Bounds.Width - 1, e.Item.Bounds.Height - 2);
+                if(bounds.Width <= 0 || bounds.Height <= 0) return;
+                bool hc = SystemInformation.HighContrast;
+                using(GraphicsPath path = FluentCard.Rounded(bounds, 4.DpiZoom()))
+                using(Brush brush = new SolidBrush(hc ? SystemColors.Highlight : Subtle)) g.FillPath(brush, path);
+                g.SmoothingMode = SmoothingMode.Default;
+            }
+            protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+            {
+                Rectangle bounds = e.ImageRectangle;
+                if(bounds.Width <= 0 || bounds.Height <= 0) bounds = new Rectangle(4.DpiZoom(), e.Item.Bounds.Top, 22.DpiZoom(), e.Item.Height);
+                Color checkColor = e.Item.Enabled ? Accent : Muted;
+                if(SystemInformation.HighContrast && e.Item.Selected) checkColor = SystemColors.HighlightText;
+                FluentIcons.Draw(e.Graphics, "\uE73E", bounds, checkColor, FluentIcons.SmallFont);
+            }
+            protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+            {
+                int inset = 12.DpiZoom();
+                int y = e.Item.Height / 2;
+                using(Pen pen = new Pen(Border))
+                    e.Graphics.DrawLine(pen, inset, y, Math.Max(inset + 1, e.Item.Width - inset), y);
+            }
             protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
             {
                 e.TextColor = !e.Item.Enabled ? Muted : SystemInformation.HighContrast && e.Item.Selected
@@ -424,9 +507,11 @@ namespace Rmemu.Ui
             }
             protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
             {
-                e.ArrowColor = !e.Item.Enabled ? Muted : SystemInformation.HighContrast && e.Item.Selected
+                Color color = !e.Item.Enabled ? Muted : SystemInformation.HighContrast && e.Item.Selected
                     ? SystemColors.HighlightText : Foreground;
-                base.OnRenderArrow(e);
+                Rectangle bounds = e.ArrowRectangle;
+                if(bounds.Width < 12.DpiZoom()) bounds.Width = 12.DpiZoom();
+                FluentIcons.Draw(e.Graphics, "\uE76C", bounds, color, FluentIcons.SmallFont);
             }
         }
         private sealed class FluentColors : ProfessionalColorTable
