@@ -437,7 +437,11 @@ namespace Rmemu.Controls
                                 hasValue = true; break;
                             }
                         }
-                        if(!hasValue) key.SetValue("MUIVerb", this.ItemText);
+                        if(!hasValue)
+                        {
+                            key.SetValue("MUIVerb", this.ItemText);
+                            ContextGuard.NoteOwnChange(this.RegPath);
+                        }
                     }
 
                 }

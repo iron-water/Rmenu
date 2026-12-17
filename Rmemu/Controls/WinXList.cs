@@ -115,6 +115,7 @@ namespace Rmemu.Controls
                             }
                         }
                         WinXHasher.HashLnk(lnkPath);
+                        ContextGuard.NoteOwnFiles(dirPath); // 自己新建的 WinX 项：同步进守护基线
                         ExplorerRestarter.Show();
                     }
                 }
@@ -177,6 +178,7 @@ namespace Rmemu.Controls
                 sortedPaths.Add(dstPath);
                 sorted = true;
             }
+            if(sorted) ContextGuard.NoteOwnFiles(groupPath); // 自己重新排序改名：同步进守护基线
             return sortedPaths.ToArray();
         }
     }

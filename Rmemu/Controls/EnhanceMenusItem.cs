@@ -34,6 +34,8 @@ namespace Rmemu.Controls
                 {
                     if(!IsSafeRegistryKeyName(RegistryEx.GetKeyName(RegPath))) throw new InvalidDataException(AppString.W("UnsafeDictKey"));
                     WriteSubKeysValue(ItemXE, RegPath);
+                    // 用户自己勾选的增强项：整棵子树写完后同步进守护基线（内部还有直接写 RegistryKey 的属性写入）。
+                    ContextGuard.NoteOwnChange(RegPath);
                 }
                 else RegistryEx.DeleteKeyTree(RegPath);
             }

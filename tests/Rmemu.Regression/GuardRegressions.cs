@@ -1,11 +1,13 @@
-using Rmemu.Platform;
+﻿using Rmemu.Platform;
 using Microsoft.Win32;
 using Rmemu.Methods;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text.Json;
 
 internal static partial class Program
 {
@@ -13,6 +15,7 @@ internal static partial class Program
     {
         PerUserRegistrationsStayInCurrentUser();
         GuardDetectsAndRestoresTampering();
+        GuardAdoptsOwnFileChanges();
         GuardContainerLocksBlockHijackWrites();
         PermissionDeniedWritesAreReportedTruthfully();
         Windows11MenuModeDetectionIsReadOnly();
@@ -67,13 +70,15 @@ internal static partial class Program
                 using(var command = alpha.CreateSubKey("command")) command.SetValue("", "alpha.exe %1");
             }
             using(var beta = RegistryEx.GetRegistryKey(root + @"\Beta", true, true)) beta.SetValue("", "beta");
+            using(var delta = RegistryEx.GetRegistryKey(root + @"\Delta", true, true)) delta.SetValue("", "delta");
             Check(ContextGuard.BuildBaseline(out string error), "guard baseline is written: " + error);
             Check(ContextGuard.Check().Count == 0, "the baseline immediately matches the current menu roots");
 
-            // 模拟安装器：新增一项、劫持一项的命令、删掉一项。
-            using(var gamma = RegistryEx.GetRegistryKey(root + @"\Gamma", true, true)) gamma.SetValue("", "gamma");
-            using(var hijacked = RegistryEx.GetRegistryKey(root + @"\Alpha\command", true)) hijacked.SetValue("", "hijacked.exe %1");
-            RegistryEx.DeleteKeyTree(root + @"\Beta");
+            // 模拟安装器（别的程序，直接用原生注册表 API 写入，不经 Rmemu 的写入通道）：新增一项、劫持一项的命令、删掉一项。
+            string rootSub = RegistryEx.GetPathWithoutRoot(root);
+            using(var gamma = Registry.CurrentUser.CreateSubKey(rootSub + @"\Gamma")) gamma.SetValue("", "gamma");
+            using(var hijacked = Registry.CurrentUser.OpenSubKey(rootSub + @"\Alpha\command", true)) hijacked.SetValue("", "hijacked.exe %1");
+            Registry.CurrentUser.DeleteSubKeyTree(rootSub + @"\Beta");
 
             var changes = ContextGuard.Check();
             Check(changes.Any(change => change.Kind == GuardChangeKind.Added && change.Name == "Gamma"),
@@ -90,6 +95,36 @@ internal static partial class Program
             using(var beta = RegistryEx.GetRegistryKey(root + @"\Beta"))
                 Check(beta != null && (string)beta.GetValue("") == "beta", "restore recreates the removed item from the baseline snapshot");
             Check(ContextGuard.Check().Count == 0, "the menu roots match the baseline again after restoring");
+
+            // 用户在 Rmemu 里自己的改动（RegistryEx / ChangeHistory 的写入通道）必须同步进基线，不能报成“被其他程序改了”。
+            RegistryEx.SetValue(root + @"\Alpha", "OwnFlag", "1");
+            Check(ContextGuard.Check().Count == 0, "the guard baseline adopts Rmemu's own RegistryEx write instead of reporting a hijack");
+            Check(ChangeHistory.TryMoveRegistration(root + @"\Delta", root + @"\Delta2", false, out error),
+                "Rmemu's own rename of a menu item succeeds: " + error);
+            Check(ContextGuard.Check().Count == 0, "the guard baseline follows Rmemu's own move instead of reporting a hijack");
+            Check(ChangeHistory.IsOwnResult(root + @"\Delta2"), "the journal recognises Rmemu's own latest result for the moved item");
+
+            // 模拟“本机制上线前留下的旧基线”（签名还是改之前的值）：Check 能从操作记录认出是 Rmemu 自己改的并自动接管。
+            string oldSignature = null;
+            using(JsonDocument document = JsonDocument.Parse(File.ReadAllText(baselinePath)))
+            {
+                foreach(JsonElement item in document.RootElement.GetProperty("Entries").EnumerateArray())
+                    if(item.GetProperty("Path").GetString() == root + @"\Delta2") oldSignature = item.GetProperty("Signature").GetString();
+            }
+            Check(oldSignature != null, "the baseline contains the moved item");
+            string staleSignature = new string('0', 64);
+            File.WriteAllText(baselinePath, File.ReadAllText(baselinePath).Replace(oldSignature, staleSignature));
+            ContextGuard.Invalidate();
+            Check(ContextGuard.Check().Count == 0, "a stale baseline entry that matches Rmemu's own journal result is adopted silently");
+            Check(!File.ReadAllText(baselinePath).Contains(staleSignature), "the adopted baseline signature is persisted");
+
+            // 接管之后，真正的外来改动依然被报出来并可还原。
+            using(var hijack2 = Registry.CurrentUser.OpenSubKey(rootSub + @"\Alpha\command", true)) hijack2.SetValue("", "hijacked2.exe %1");
+            Check(!ChangeHistory.IsOwnResult(root + @"\Alpha"), "a state that Rmemu never wrote is not treated as an own change");
+            Check(ContextGuard.Check().Any(change => change.Kind == GuardChangeKind.Changed && change.Name == "Alpha"),
+                "external changes are still reported after adopting Rmemu's own changes");
+            Check(ContextGuard.Restore(ContextGuard.Check().ToList(), out error), "guard restores the later external change: " + error);
+            Check(ContextGuard.Check().Count == 0, "guard is clean again after restoring the later external change");
         }
         finally
         {
@@ -255,6 +290,53 @@ internal static partial class Program
             ContextGuard.BaselinePathOverride = previousBaseline;
             ContextGuard.Invalidate();
             if(File.Exists(locksPath)) File.Delete(locksPath);
+            if(File.Exists(baselinePath)) File.Delete(baselinePath);
+        }
+    }
+
+    /// <summary>文件型菜单（SendTo/WinX）：Rmemu 自己的改动（NoteOwnFiles）同步进基线，外来的文件改动仍被报出。</summary>
+    private static void GuardAdoptsOwnFileChanges()
+    {
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Rmemu.Regression-GuardFiles-" + Guid.NewGuid().ToString("N"));
+        string baselinePath = System.IO.Path.Combine(AppConfig.ConfigDir, "regression-guard-files.json");
+        string[] previousRoots = ContextGuard.RootOverride, previousFiles = ContextGuard.FileRootOverride;
+        string previousBaseline = ContextGuard.BaselinePathOverride;
+        try
+        {
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(System.IO.Path.Combine(dir, "a.lnk"), "shortcut-a");
+            File.WriteAllText(System.IO.Path.Combine(dir, "b.lnk"), "shortcut-b");
+            ContextGuard.RootOverride = new string[0];
+            ContextGuard.FileRootOverride = new[] { dir };
+            ContextGuard.BaselinePathOverride = baselinePath;
+            ContextGuard.Invalidate();
+            Check(ContextGuard.BuildBaseline(out string error), "file guard baseline is written: " + error);
+            Check(ContextGuard.Check().Count == 0, "the file guard baseline immediately matches the folder");
+
+            // Rmemu 自己改了一个文件、删了另一个文件（如用户删了 SendTo 快捷方式）→ 同步进基线，守护不报。
+            File.WriteAllText(System.IO.Path.Combine(dir, "a.lnk"), "shortcut-a-renamed");
+            File.Delete(System.IO.Path.Combine(dir, "b.lnk"));
+            Check(ContextGuard.Check().Any(change => change.Kind == GuardChangeKind.FileChanged || change.Kind == GuardChangeKind.FileRemoved),
+                "before NoteOwnFiles the file guard reports the change");
+            ContextGuard.NoteOwnFiles(dir);
+            Check(ContextGuard.Check().Count == 0, "the file guard baseline follows Rmemu's own file changes");
+
+            // 别的程序改了文件 → 仍然报出并可还原。
+            File.WriteAllText(System.IO.Path.Combine(dir, "a.lnk"), "hijacked-by-other-app");
+            List<GuardChange> changes = ContextGuard.Check().ToList();
+            Check(changes.Any(change => change.Kind == GuardChangeKind.FileChanged && change.Name == "a.lnk"),
+                "an external file change is still reported after own file changes were adopted");
+            Check(ContextGuard.Restore(changes, out error), "guard restores the external file change: " + error);
+            Check(File.ReadAllText(System.IO.Path.Combine(dir, "a.lnk")) == "shortcut-a-renamed", "the restored file carries the adopted baseline content");
+            Check(ContextGuard.Check().Count == 0, "the file guard is clean again after restoring");
+        }
+        finally
+        {
+            ContextGuard.RootOverride = previousRoots;
+            ContextGuard.FileRootOverride = previousFiles;
+            ContextGuard.BaselinePathOverride = previousBaseline;
+            ContextGuard.Invalidate();
+            try { Directory.Delete(dir, true); } catch(Exception) { }
             if(File.Exists(baselinePath)) File.Delete(baselinePath);
         }
     }

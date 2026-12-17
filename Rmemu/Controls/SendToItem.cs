@@ -94,6 +94,7 @@ namespace Rmemu.Controls
             set
             {
                 DesktopIni.SetLocalizedFileNames(FilePath, value);
+                ContextGuard.NoteOwnFiles(Path.GetDirectoryName(FilePath)); // 自己在 Rmemu 里改文件名，同步进守护基线
                 this.Text = ResourceString.GetDirectString(value);
                 ExplorerRestarter.Show();
             }
@@ -158,6 +159,7 @@ namespace Rmemu.Controls
                         IconIndex = this.IconIndex
                     };
                     ShellLink.Save();
+                    ContextGuard.NoteOwnFiles(Path.GetDirectoryName(FilePath));
                 }
                 else
                 {
@@ -223,6 +225,7 @@ namespace Rmemu.Controls
                 if(TsiChangeCommand.ChangeCommand(ShellLink))
                 {
                     Image = this.ItemImage;
+                    ContextGuard.NoteOwnFiles(Path.GetDirectoryName(FilePath));
                 }
             };
         }
@@ -249,6 +252,7 @@ namespace Rmemu.Controls
         {
             File.Delete(this.FilePath);
             DesktopIni.DeleteLocalizedFileNames(FilePath);
+            ContextGuard.NoteOwnFiles(Path.GetDirectoryName(FilePath));
         }
     }
 }

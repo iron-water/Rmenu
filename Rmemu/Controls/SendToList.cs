@@ -85,6 +85,7 @@ namespace Rmemu.Controls
                             string dstPath = $@"{SendToPath}\{Path.GetFileName(srcPath)}";
                             File.Copy(srcPath, dstPath, true);
                         }
+                        ContextGuard.NoteOwnFiles(SendToPath);
                         this.ClearItems();
                         this.LoadItems();
                     }

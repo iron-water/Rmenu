@@ -574,6 +574,8 @@ namespace Rmemu.Methods
                 History.Add(entry);
                 try { Save(); }
                 catch { History.Remove(entry); throw; }
+                // 这是用户在 Rmemu 里亲手做的改动：把它同步进守护基线，守护不能把自己的改动当成劫持。
+                ContextGuard.NoteOwnChanges(entry.RegistryChanges.Select(change => change.Path));
                 return true;
             }
             catch(Exception ex)
@@ -633,6 +635,7 @@ namespace Rmemu.Methods
                         }
                         entry.IsUndone = true;
                         Save();
+                        ContextGuard.NoteOwnChanges(entry.RegistryChanges.Select(change => change.Path));
                     }
                     catch(Exception ex)
                     {
@@ -651,6 +654,55 @@ namespace Rmemu.Methods
 
         private static bool IsShallow(RegistryHistoryChange change)
             => change.Before?.Shallow == true || change.After?.Shallow == true;
+
+        /// <summary>
+        /// 守护用：某个菜单项（guardPath，HKCR 视图写法）的<b>当前实际状态</b>是否正是 Rmemu 自己最近一次操作
+        /// 的结果（存在操作记录里那条 After 快照里）。是 → 守护把基线接管过去，不报成“被其他程序改了”。
+        /// 用于自愈旧基线（本机制上线前留下的基线）与写入时同步失败后的补救；只认完整的（非浅）快照。
+        /// </summary>
+        internal static bool IsOwnResult(string guardPath)
+        {
+            try
+            {
+                if(string.IsNullOrWhiteSpace(guardPath)) return false;
+                lock(Gate)
+                {
+                    Load();
+                    if(loadError != null) return false;
+                    RegistryHistoryNode current = Capture(guardPath, CurrentView, false);
+                    for(int i = History.Count - 1; i >= 0; i--)
+                    {
+                        ChangeHistoryEntry entry = History[i];
+                        if(entry.IsUndone || entry.RegistryChanges == null) continue;
+                        foreach(RegistryHistoryChange change in entry.RegistryChanges)
+                        {
+                            if(change == null || !SameGuardPath(change.Path, guardPath)) continue;
+                            // 最近一次命中该路径的操作就是它：当前状态等于那次操作的 After 才算“自己改的”。
+                            if(change.After == null) return current == null;
+                            if(change.After.Shallow) return false;
+                            return Equal(current, change.After);
+                        }
+                    }
+                    return false;
+                }
+            }
+            catch(Exception) { return false; }
+        }
+
+        private static bool SameGuardPath(string left, string right)
+            => string.Equals(ClassesViewPath(left), ClassesViewPath(right), StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>HKCU/HKLM\Software\Classes\X 与 HKEY_CLASSES_ROOT\X 视为同一路径。</summary>
+        private static string ClassesViewPath(string path)
+        {
+            if(string.IsNullOrEmpty(path)) return path;
+            string trimmed = path.TrimEnd('\\');
+            const string userClasses = @"HKEY_CURRENT_USER\Software\Classes\";
+            const string machineClasses = @"HKEY_LOCAL_MACHINE\Software\Classes\";
+            if(trimmed.StartsWith(userClasses, StringComparison.OrdinalIgnoreCase)) return @"HKEY_CLASSES_ROOT\" + trimmed.Substring(userClasses.Length);
+            if(trimmed.StartsWith(machineClasses, StringComparison.OrdinalIgnoreCase)) return @"HKEY_CLASSES_ROOT\" + trimmed.Substring(machineClasses.Length);
+            return trimmed;
+        }
 
         private static bool Matches(ChangeHistoryEntry entry, bool before)
             => entry.RegistryChanges.All(change => Equal(Capture(change.Path, entry.View, IsShallow(change)), before ? change.Before : change.After));

@@ -187,6 +187,8 @@ namespace Rmemu.Controls
                     }
                 }
                 if(perUser) AppMessageBox.Show(AppString.W("AddedForCurrentUser"));
+                // 用户自己新建的菜单项：同步进守护基线，守护不把它当成“别的程序新增”。
+                ContextGuard.NoteOwnChange(NewItemRegPath);
             }
         }
     }

@@ -47,6 +47,7 @@ namespace Rmemu.Platform
                 using(GuardLocks.WriteScope(new[] { dstPath }))
                 using(RegistryKey dstKey = GetRegistryKey(dstPath, true, true)) CopyTo(srcKey, dstKey);
             }
+            ContextGuard.NoteOwnChange(dstPath);
         }
 
         public static void MoveTo(this RegistryKey srcKey, RegistryKey dstKey)
@@ -105,7 +106,12 @@ namespace Rmemu.Platform
         /// <summary>写入指定类型的值；键不存在时创建（同 Registry.SetValue 语义，但会放行防劫持锁）。</summary>
         public static void SetValue(string regPath, string valueName, object value, RegistryValueKind kind)
         {
-            using(RegistryKey key = GetRegistryKey(regPath, true, true)) key?.SetValue(valueName, value, kind);
+            using(RegistryKey key = GetRegistryKey(regPath, true, true))
+            {
+                if(key == null) return;
+                key.SetValue(valueName, value, kind);
+            }
+            ContextGuard.NoteOwnChange(regPath); // Rmemu 自己的改动同步进守护基线，不当成劫持
         }
 
         /// <summary>按值类型推断写入类型（与 Registry.SetValue(name, valueName, object) 同语义）。</summary>
@@ -124,7 +130,14 @@ namespace Rmemu.Platform
         /// <param name="throwOnMissingValue">找不到键值时是否抛出异常</param>
         public static void DeleteValue(string regPath, string valueName, bool throwOnMissingValue = false)
         {
-            using(RegistryKey key = GetRegistryKey(regPath, true)) key?.DeleteValue(valueName, throwOnMissingValue);
+            bool removed = false;
+            using(RegistryKey key = GetRegistryKey(regPath, true))
+            {
+                if(key == null) return;
+                key.DeleteValue(valueName, throwOnMissingValue);
+                removed = true;
+            }
+            if(removed) ContextGuard.NoteOwnChange(regPath);
         }
 
         /// <summary>递归删除指定注册表项及所有子项</summary>
@@ -140,7 +153,9 @@ namespace Rmemu.Platform
                 using(RegistryKey parent = GetRegistryKey(dirPath, true))
                 {
                     if(parent == null && throwOnMissingKey) throw new IOException(AppString.W("ParentKeyDeleted", dirPath));
-                    parent?.DeleteSubKeyTree(keyName, throwOnMissingKey);
+                    if(parent == null) return;
+                    parent.DeleteSubKeyTree(keyName, throwOnMissingKey);
+                    ContextGuard.NoteOwnChange(regPath); // Rmemu 自己的删除同步进守护基线，不当成劫持
                 }
             }
             catch(Exception)

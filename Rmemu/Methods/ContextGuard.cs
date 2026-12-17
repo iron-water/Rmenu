@@ -173,12 +173,17 @@ namespace Rmemu.Methods
         // ------------------------------------------------------------------ 对比
 
         /// <summary>对比当前状态与基线；没有基线时返回空列表。</summary>
+        /// <remarks>
+        /// 守护只盯「别的程序」的改动：如果某个菜单项的当前状态正是 Rmemu 自己最近一次操作（操作记录里
+        /// 的 After 快照）留下的，就把基线同步过去、不报改动（接管本功能上线前留下的旧基线）。
+        /// </remarks>
         internal static IReadOnlyList<GuardChange> Check()
         {
             var changes = new List<GuardChange>();
             GuardBaseline baseline;
             lock(Gate) baseline = Load();
             if(baseline == null) return changes;
+            bool baselineChanged = false;
             var known = new Dictionary<string, GuardEntry>(StringComparer.OrdinalIgnoreCase);
             foreach(GuardEntry entry in baseline.Entries) known[entry.Path] = entry;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -204,13 +209,25 @@ namespace Rmemu.Methods
                             continue;
                         }
                         if(!string.Equals(entry.Signature, signature, StringComparison.Ordinal))
+                        {
+                            // 自己改的（护栏不能把用户在 Rmemu 里亲手做的改动当劫持）：接管进基线。
+                            if(ChangeHistory.IsOwnResult(path))
+                            {
+                                entry.Signature = signature;
+                                entry.Snapshot = ChangeHistory.CaptureSnapshot(path);
+                                baselineChanged = true;
+                                continue;
+                            }
                             changes.Add(WithSource(new GuardChange { Kind = GuardChangeKind.Changed, Path = path, Name = name, PerUser = entry.PerUser, Snapshot = entry.Snapshot }));
+                        }
                     }
                 }
             }
+            var removedByOwnEdit = new List<GuardEntry>();
             foreach(GuardEntry entry in baseline.Entries)
             {
                 if(seen.Contains(entry.Path)) continue;
+                if(ChangeHistory.IsOwnResult(entry.Path)) { removedByOwnEdit.Add(entry); continue; }
                 changes.Add(new GuardChange
                 {
                     Kind = GuardChangeKind.Removed,
@@ -219,6 +236,16 @@ namespace Rmemu.Methods
                     PerUser = entry.PerUser,
                     Snapshot = entry.Snapshot
                 });
+            }
+            if(removedByOwnEdit.Count > 0)
+            {
+                foreach(GuardEntry entry in removedByOwnEdit) baseline.Entries.Remove(entry);
+                baselineChanged = true;
+            }
+            if(baselineChanged)
+            {
+                try { lock(Gate) Save(baseline); }
+                catch(Exception ex) when(ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException) { }
             }
             var knownFiles = new Dictionary<string, GuardFile>(StringComparer.OrdinalIgnoreCase);
             foreach(GuardFile file in baseline.Files) knownFiles[file.Path] = file;
@@ -250,6 +277,128 @@ namespace Rmemu.Methods
                 });
             }
             return changes;
+        }
+
+        // ------------------------------------------------------------------ 自己的改动同步进基线
+
+        /// <summary>
+        /// Rmemu 自己改了受守护的菜单（用户在 Rmemu 里禁用/改名/删除/新建/改图标……）后，把基线同步到当前状态。
+        /// 守护负责发现“其他程序”的改动，不能把用户刚在 Rmemu 里亲手做的改动误报为劫持。
+        /// 只处理落在当前守护根（<see cref="Roots"/>）下第一层菜单项的条目；其他路径零开销跳过。
+        /// </summary>
+        internal static void NoteOwnChange(string registryPath)
+            => NoteOwnChanges(new[] { registryPath });
+
+        /// <summary>同 <see cref="NoteOwnChange(string)"/>，批量版。永不抛异常（守护辅助，失败不影响主流程）。</summary>
+        internal static void NoteOwnChanges(IEnumerable<string> registryPaths)
+        {
+            if(registryPaths == null) return;
+            try
+            {
+                lock(Gate)
+                {
+                    GuardBaseline baseline = Load();
+                    if(baseline == null) return;
+                    bool dirty = false;
+                    var handled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach(string regPath in registryPaths)
+                    {
+                        foreach(string entryPath in EntryPathsFor(regPath))
+                        {
+                            if(!handled.Add(entryPath)) continue;
+                            int index = baseline.Entries.FindIndex(entry => string.Equals(entry.Path, entryPath, StringComparison.OrdinalIgnoreCase));
+                            RegistryHistoryNode snapshot = ChangeHistory.CaptureSnapshot(entryPath);
+                            if(snapshot == null)
+                            {
+                                // 自己把它删了：基线里也不再有这一项。
+                                if(index >= 0) { baseline.Entries.RemoveAt(index); dirty = true; }
+                                continue;
+                            }
+                            var replacement = new GuardEntry
+                            {
+                                Path = entryPath,
+                                Signature = QuickSignature(entryPath),
+                                PerUser = RegistryScope.IsPerUser(entryPath),
+                                Snapshot = snapshot
+                            };
+                            if(index >= 0) baseline.Entries[index] = replacement; else baseline.Entries.Add(replacement);
+                            dirty = true;
+                        }
+                    }
+                    if(dirty) Save(baseline);
+                }
+            }
+            catch(Exception) { } // 守护辅助，任何失败都不影响主流程
+        }
+
+        /// <summary>
+        /// Rmemu 自己改了守护照看的文件型菜单（SendTo / WinX 文件夹里的 .lnk、desktop.ini 等）后，
+        /// 把基线里该目录的文件条目重新同步到当前状态。只接受守护监视的目录（<see cref="FileDirectories"/>），
+        /// 其它目录零开销跳过。永不抛异常。
+        /// </summary>
+        internal static void NoteOwnFiles(string directory)
+        {
+            if(string.IsNullOrEmpty(directory)) return;
+            try
+            {
+                lock(Gate)
+                {
+                    GuardBaseline baseline = Load();
+                    if(baseline == null) return;
+                    string normalized = directory.TrimEnd('\\');
+                    string target = null;
+                    foreach(string root in FileDirectories)
+                        if(string.Equals(root.TrimEnd('\\'), normalized, StringComparison.OrdinalIgnoreCase)) { target = root; break; }
+                    if(target == null) return;
+                    string targetDir = target.TrimEnd('\\');
+                    baseline.Files.RemoveAll(file => string.Equals(Path.GetDirectoryName(file.Path)?.TrimEnd('\\'), targetDir, StringComparison.OrdinalIgnoreCase));
+                    if(Directory.Exists(target))
+                    {
+                        foreach(string file in Directory.GetFiles(target))
+                        {
+                            var entry = new GuardFile { Path = file, Sha256 = HashFile(file) };
+                            if(new FileInfo(file).Length <= MaxStoredFileBytes)
+                                entry.Content = Convert.ToBase64String(File.ReadAllBytes(file));
+                            baseline.Files.Add(entry);
+                        }
+                    }
+                    Save(baseline);
+                }
+            }
+            catch(Exception) { }
+        }
+
+        /// <summary>把任意注册表路径映射成守护基线里的「菜单项」条目路径（守护根下第一层子项）；不相干的路径返回空。</summary>
+        private static IEnumerable<string> EntryPathsFor(string regPath)
+        {
+            if(string.IsNullOrEmpty(regPath)) yield break;
+            string raw = regPath.TrimEnd('\\');
+            var candidates = new List<string> { raw };
+            string classes = ClassesViewOf(raw);
+            if(!string.Equals(classes, raw, StringComparison.OrdinalIgnoreCase)) candidates.Add(classes);
+            foreach(string candidate in candidates)
+            {
+                foreach(string root in Roots)
+                {
+                    if(!candidate.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)) continue;
+                    string rest = candidate.Substring(root.Length + 1);
+                    int cut = rest.IndexOf('\\');
+                    string name = cut < 0 ? rest : rest.Substring(0, cut);
+                    if(name.Length == 0) continue;
+                    yield return root + "\\" + name;
+                    yield break;
+                }
+            }
+        }
+
+        /// <summary>把 HKCU/HKLM\Software\Classes\X 写法归一为 HKEY_CLASSES_ROOT\X（守护的根按 HKCR 记录）。</summary>
+        private static string ClassesViewOf(string path)
+        {
+            const string userClasses = @"HKEY_CURRENT_USER\Software\Classes\";
+            const string machineClasses = @"HKEY_LOCAL_MACHINE\Software\Classes\";
+            if(path.StartsWith(userClasses, StringComparison.OrdinalIgnoreCase)) return @"HKEY_CLASSES_ROOT\" + path.Substring(userClasses.Length);
+            if(path.StartsWith(machineClasses, StringComparison.OrdinalIgnoreCase)) return @"HKEY_CLASSES_ROOT\" + path.Substring(machineClasses.Length);
+            return path;
         }
 
         // ------------------------------------------------------------------ 还原

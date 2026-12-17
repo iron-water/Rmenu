@@ -33,9 +33,12 @@ namespace Rmemu.Controls
             get => Path.GetFileNameWithoutExtension(GroupPath);
             set
             {
+                string oldPath = GroupPath;
                 string newPath = $@"{WinXList.WinXPath}\{ObjectPath.RemoveIllegalChars(value)}";
                 Directory.Move(GroupPath, newPath);
                 this.GroupPath = newPath;
+                ContextGuard.NoteOwnFiles(oldPath);
+                ContextGuard.NoteOwnFiles(newPath);
                 ExplorerRestarter.Show();
             }
         }
@@ -81,6 +84,7 @@ namespace Rmemu.Controls
                         string dstPath = $@"{GroupPath}\{Path.GetFileName(srcPath)}";
                         File.Copy(srcPath, dstPath, true);
                     }
+                    ContextGuard.NoteOwnFiles(GroupPath);
                 }
                 catch(Exception ex) when(ex is IOException || ex is UnauthorizedAccessException)
                 {
@@ -101,6 +105,7 @@ namespace Rmemu.Controls
             if(flag && AppMessageBox.Show(AppString.Message.DeleteGroup, MessageBoxButtons.OKCancel) != DialogResult.OK) return;
             File.SetAttributes(GroupPath, FileAttributes.Normal);
             Directory.Delete(GroupPath, true);
+            ContextGuard.NoteOwnFiles(GroupPath);
             if(flag)
             {
                 WinXList list = (WinXList)this.Parent;

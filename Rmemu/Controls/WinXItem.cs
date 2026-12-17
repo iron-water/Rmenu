@@ -51,6 +51,7 @@ namespace Rmemu.Controls
                 ShellLink.Description = value;
                 ShellLink.Save();
                 DesktopIni.SetLocalizedFileNames(FilePath, value);
+                ContextGuard.NoteOwnFiles(Path.GetDirectoryName(FilePath)); // 自己在 Rmemu 里改 WinX 项，同步进守护基线
                 this.Text = ResourceString.GetDirectString(value);
                 ExplorerRestarter.Show();
             }
@@ -153,6 +154,7 @@ namespace Rmemu.Controls
                 {
                     Image = this.ItemImage;
                     WinXHasher.HashLnk(FilePath);
+                    ContextGuard.NoteOwnFiles(Path.GetDirectoryName(FilePath));
                     ExplorerRestarter.Show();
                 }
             };
@@ -188,8 +190,11 @@ namespace Rmemu.Controls
                 string text = DesktopIni.GetLocalizedFileNames(FilePath);
                 DesktopIni.DeleteLocalizedFileNames(FilePath);
                 if(text != string.Empty) DesktopIni.SetLocalizedFileNames(lnkPath, text);
+                string oldDir = Path.GetDirectoryName(FilePath);
                 File.Move(FilePath, lnkPath);
                 this.FilePath = lnkPath;
+                ContextGuard.NoteOwnFiles(oldDir);
+                ContextGuard.NoteOwnFiles(dirPath);
                 WinXList list = (WinXList)this.Parent;
                 list.Controls.Remove(this);
                 for(int i = 0; i < list.Controls.Count; i++)
@@ -234,6 +239,7 @@ namespace Rmemu.Controls
             this.FilePath = path1;
             item.FilePath = path2;
             list.SetItemIndex(this, index);
+            ContextGuard.NoteOwnFiles(dirPath);
             ExplorerRestarter.Show();
         }
 
@@ -247,6 +253,7 @@ namespace Rmemu.Controls
         {
             File.Delete(FilePath);
             DesktopIni.DeleteLocalizedFileNames(FilePath);
+            ContextGuard.NoteOwnFiles(Path.GetDirectoryName(FilePath));
             ExplorerRestarter.Show();
         }
     }
