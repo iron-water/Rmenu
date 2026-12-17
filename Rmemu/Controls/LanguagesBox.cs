@@ -58,7 +58,6 @@ namespace Rmemu.Controls
         readonly PictureButton btnOpenDir = new PictureButton(AppImage.Open);
         readonly PictureButton btnDownLoad = new PictureButton(AppImage.DownLoad);
         readonly PictureButton btnTranslate = new PictureButton(AppImage.Translate);
-        readonly ToolTip toolTip = new ToolTip { InitialDelay = 1 };
         readonly Panel pnlTranslators = new Panel
         {
             BorderStyle = BorderStyle.None,
@@ -146,7 +145,7 @@ namespace Rmemu.Controls
                             string url = urls[i].Trim();
                             if(url != "null")
                             {
-                                toolTip.SetToolTip(ctrTranslators[i], url);
+                                ToolTipBox.SetToolTip(ctrTranslators[i], url);
                                 ctrTranslators[i].ForeColor = FluentTheme.Accent;
                                 //共用一份下划线字体：不能每进一次页面就 new Font 一批。
                                 ctrTranslators[i].Font = linkFont;
@@ -329,21 +328,21 @@ namespace Rmemu.Controls
                     Text = AppString.Dialog.NewTranslation,
                     AutoSize = true
                 };
-                readonly TextBox txtDefault = new TextBox
+                readonly FluentTextBox txtDefault = new FluentTextBox
                 {
                     Multiline = true,
                     ReadOnly = true,
                     BorderStyle = BorderStyle.None,
                     BackColor = FluentTheme.Surface
                 };
-                readonly TextBox txtOld = new TextBox
+                readonly FluentTextBox txtOld = new FluentTextBox
                 {
                     Multiline = true,
                     ReadOnly = true,
                     BorderStyle = BorderStyle.None,
                     BackColor = FluentTheme.Surface
                 };
-                readonly TextBox txtNew = new TextBox
+                readonly FluentTextBox txtNew = new FluentTextBox
                 {
                     Multiline = true,
                     BorderStyle = BorderStyle.None,

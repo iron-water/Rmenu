@@ -57,7 +57,7 @@ namespace Rmemu.Ui
                 set => txtInput.Text = value;
             }
 
-            readonly TextBox txtInput = new TextBox
+            readonly FluentTextBox txtInput = new FluentTextBox
             {
                 ScrollBars = ScrollBars.Vertical,
                 Multiline = true,

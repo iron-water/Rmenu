@@ -1,4 +1,4 @@
-using Rmemu.Platform;
+﻿using Rmemu.Platform;
 using System;
 using System.Drawing;
 using System.Windows.Forms;
@@ -100,7 +100,7 @@ namespace Rmemu.Ui
                 TextRenderer.DrawText(e.Graphics, itemNames[i], Font, textBounds,
                     selected ? SelectedForeColor : hovered ? HoveredForeColor : ForeColor,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                if(selected && Focused && ShowFocusCues)
+                if(selected && FluentFocus.ShowRing(this))
                     ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(row, -2, -2), ForeColor, BackColor);
             }
             using(Pen pen = new Pen(SeparatorColor)) e.Graphics.DrawLine(pen, Width - 1, 0, Width - 1, Height);

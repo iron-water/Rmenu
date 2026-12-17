@@ -119,7 +119,7 @@ namespace Rmemu.Ui
                 TextRenderer.DrawText(e.Graphics, glyph, iconFont, ClientRectangle,
                     !Enabled ? FluentTheme.Muted : highlighted && SystemInformation.HighContrast ? SystemColors.HighlightText : FluentTheme.Foreground,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
-            if(Focused && ShowFocusCues)
+            if(FluentFocus.ShowRing(this))
                 ControlPaint.DrawFocusRectangle(e.Graphics, new Rectangle(1, 1, Width - 3, Height - 3), FluentTheme.Foreground, BackColor);
         }
         protected override void Dispose(bool disposing)

@@ -11,6 +11,7 @@ internal static partial class Program
     {
         PerUserRegistrationsStayInCurrentUser();
         GuardDetectsAndRestoresTampering();
+        GuardBlocksHijackerWithPlaceholderLock();
         Windows11MenuModeDetectionIsReadOnly();
     }
 
@@ -96,6 +97,105 @@ internal static partial class Program
             RegistryEx.DeleteKeyTree(root);
             if(File.Exists(baselinePath)) File.Delete(baselinePath);
         }
+    }
+
+    /// <summary>防劫持占位锁：被阻止的菜单项路径拒绝写入；来源应用可识别；守护忽略占位键；解锁后恢复可写。</summary>
+    private static void GuardBlocksHijackerWithPlaceholderLock()
+    {
+        string classes = Fixture + @"\Classes";
+        string classesRoot = @"HKEY_CURRENT_USER\" + classes;
+        string locksPath = System.IO.Path.Combine(AppConfig.ConfigDir, "regression-guard-locks.json");
+        string baselinePath = System.IO.Path.Combine(AppConfig.ConfigDir, "regression-guard-block.json");
+        string[] previousRoots = ContextGuard.RootOverride, previousFiles = ContextGuard.FileRootOverride;
+        string previousBaseline = ContextGuard.BaselinePathOverride;
+        string previousStore = GuardLocks.StoreRootOverride, previousLocks = GuardLocks.LocksPathOverride, previousSource = HijackSource.ClassesRootOverride;
+        string menuRoot = @"HKEY_CLASSES_ROOT\*\shell";
+        string hijackMenuPath = menuRoot + @"\RmemuHijackDemo";
+        string fixtureRoot = classesRoot + @"\*\shell";
+        string fixtureStorePath = fixtureRoot + @"\RmemuHijackDemo";
+        try
+        {
+            // 存储、锁文件、来源解析全部指到测试夹子，不碰真实 Classes 与真实锁文件。
+            GuardLocks.StoreRootOverride = classesRoot;
+            GuardLocks.LocksPathOverride = locksPath;
+            HijackSource.ClassesRootOverride = classesRoot;
+            HijackSource.ResetCache();
+            ContextGuard.RootOverride = new[] { fixtureRoot };
+            ContextGuard.FileRootOverride = new string[0];
+            ContextGuard.BaselinePathOverride = baselinePath;
+            ContextGuard.Invalidate();
+            GuardLocks.Invalidate();
+
+            using(var good = RegistryEx.GetRegistryKey(fixtureRoot + @"\Good", true, true)) good.SetValue("", "good");
+            Check(ContextGuard.BuildBaseline(out string error), "guard baseline (hijack fixture) is written: " + error);
+
+            // 模拟劫持：应用把菜单项加到 HKCU\Software\Classes\*\shell，并写入指向 notepad.exe 的命令。
+            string notepad = System.IO.Path.Combine(Environment.SystemDirectory, "notepad.exe");
+            using(var bad = RegistryEx.GetRegistryKey(fixtureStorePath, true, true))
+            {
+                bad.SetValue("", "hijack");
+                using(var command = bad.CreateSubKey("command")) command.SetValue("", "\"" + notepad + "\" \"%1\"");
+            }
+            var changes = ContextGuard.Check();
+            GuardChange hijack = changes.FirstOrDefault(c => c.Kind == GuardChangeKind.Added && c.Name == "RmemuHijackDemo");
+            Check(hijack != null, "guard reports the hijack item added under the user classes store");
+            Check(hijack != null && !string.IsNullOrEmpty(hijack.SourceApp) && string.Equals(hijack.SourcePath, notepad, StringComparison.OrdinalIgnoreCase),
+                "guard resolves the hijacking app from the command executable: " + (hijack?.SourceApp ?? "<none>") + " / " + (hijack?.SourcePath ?? "<none>"));
+
+            // 移除劫持项，并在原路径建占位锁（防劫持）。
+            Check(ContextGuard.Restore(new[] { hijack }, out error), "the reported hijack item can be removed: " + error);
+            Check(GuardLocks.Lock(hijackMenuPath, hijack.SourceApp, hijack.SourcePath, out error), "the hijack path can be placeholder-locked: " + error);
+            Check(GuardLocks.IsPlaceholderPath(hijackMenuPath), "the locked hijack path is recognized as a placeholder");
+            Check(GuardLocks.List().Any(r => r.Path == hijackMenuPath && r.AppName == hijack.SourceApp && r.StorePath == fixtureStorePath),
+                "the placeholder lock is persisted with its source app");
+
+            // 占位键拒绝写入：写值 / 建子键 / 删除。
+            string raw = RegistryEx.GetPathWithoutRoot(fixtureStorePath);
+            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(raw, true); key.SetValue("", "again"); }),
+                "a placeholder-locked key rejects value writes");
+            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(raw, true); using var sub = key.CreateSubKey("command"); }),
+                "a placeholder-locked key rejects new subkeys");
+            bool deleteDenied = false;
+            try { Registry.CurrentUser.DeleteSubKeyTree(raw); }
+            catch(UnauthorizedAccessException) { deleteDenied = true; }
+            catch(System.Security.SecurityException) { deleteDenied = true; }
+            catch(ArgumentException) { deleteDenied = RegistryEx.GetRegistryKey(fixtureStorePath) != null; } // .NET 把被拒绝的打开报成“子键不存在”
+            Check(deleteDenied, "a placeholder-locked key rejects deletion");
+            Check(RegistryEx.GetRegistryKey(fixtureStorePath) != null, "the placeholder key still exists after the denied delete");
+            Check(ContextGuard.Check().Count(c => c.Kind == GuardChangeKind.Added) == 0,
+                "guard ignores the placeholder key instead of reporting it as a hijack");
+
+            // 解锁后恢复可写。
+            Check(GuardLocks.Unlock(hijackMenuPath, out error), "the placeholder lock can be removed: " + error);
+            Check(!GuardLocks.IsPlaceholderPath(hijackMenuPath) && RegistryEx.GetRegistryKey(fixtureStorePath) == null,
+                "unlock deletes the empty placeholder key");
+            using(var again = RegistryEx.GetRegistryKey(fixtureStorePath, true, true)) again.SetValue("", "write after unlock");
+            using(var reread = RegistryEx.GetRegistryKey(fixtureStorePath)) Check((string)reread.GetValue("") == "write after unlock", "the path accepts writes again after unlocking");
+        }
+        finally
+        {
+            try { GuardLocks.Unlock(hijackMenuPath, out _); }
+            catch(Exception) { }
+            GuardLocks.StoreRootOverride = previousStore;
+            GuardLocks.LocksPathOverride = previousLocks;
+            GuardLocks.Invalidate();
+            HijackSource.ClassesRootOverride = previousSource;
+            HijackSource.ResetCache();
+            ContextGuard.RootOverride = previousRoots;
+            ContextGuard.FileRootOverride = previousFiles;
+            ContextGuard.BaselinePathOverride = previousBaseline;
+            ContextGuard.Invalidate();
+            if(File.Exists(locksPath)) File.Delete(locksPath);
+            if(File.Exists(baselinePath)) File.Delete(baselinePath);
+            RegistryEx.DeleteKeyTree(classesRoot);
+        }
+    }
+
+    private static bool WriteDenied(Action write)
+    {
+        try { write(); return false; }
+        catch(UnauthorizedAccessException) { return true; }
+        catch(System.Security.SecurityException) { return true; }
     }
 
     /// <summary>Windows 11 经典菜单开关：只验证只读检测（测试绝不碰用户真实设置）。</summary>

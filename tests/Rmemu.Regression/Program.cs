@@ -87,6 +87,7 @@ internal static partial class Program
             InvalidJournalIsPreserved();
             RunDeletionAndIconRegressions();
             RunGuardAndScopeRegressions();
+            RunMotionRegressions();
             PersistedJournalSurvivesProcessRestart();
             Console.WriteLine("PASS all isolated registry regression scenarios");
             return 0;

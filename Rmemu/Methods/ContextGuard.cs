@@ -21,6 +21,10 @@ namespace Rmemu.Methods
         public bool PerUser { get; set; }
         public RegistryHistoryNode Snapshot { get; set; }
         public string Content { get; set; }
+        /// <summary>识别到的来源应用名（例如“夸克网盘”）；认不出时为 null。</summary>
+        public string SourceApp { get; set; }
+        /// <summary>来源可执行文件 / DLL 路径；认不出时为 null。</summary>
+        public string SourcePath { get; set; }
     }
 
     internal sealed class GuardEntry
@@ -132,6 +136,8 @@ namespace Rmemu.Methods
                         foreach(string name in key.GetSubKeyNames())
                         {
                             string path = root + "\\" + name;
+                            // 防劫持占位键是 Rmemu 自己建的空键，不是菜单项，不进基线。
+                            if(GuardLocks.IsPlaceholderPath(path)) continue;
                             RegistryHistoryNode snapshot = ChangeHistory.CaptureSnapshot(path);
                             if(snapshot == null) continue;
                             baseline.Entries.Add(new GuardEntry
@@ -187,19 +193,28 @@ namespace Rmemu.Methods
                     {
                         string path = root + "\\" + name;
                         if(!seen.Add(path)) continue;
+                        // 防劫持占位键：被阻止的应用路径，不作为菜单项变动报告。
+                        if(GuardLocks.IsPlaceholderPath(path)) continue;
                         string signature = QuickSignature(path);
                         if(!known.TryGetValue(path, out GuardEntry entry))
                         {
-                            changes.Add(new GuardChange { Kind = GuardChangeKind.Added, Path = path, Name = name });
+                            changes.Add(WithSource(new GuardChange
+                            {
+                                Kind = GuardChangeKind.Added,
+                                Path = path,
+                                Name = name,
+                                PerUser = RegistryScope.IsPerUser(path)
+                            }));
                             continue;
                         }
                         if(!string.Equals(entry.Signature, signature, StringComparison.Ordinal))
-                            changes.Add(new GuardChange { Kind = GuardChangeKind.Changed, Path = path, Name = name, PerUser = entry.PerUser, Snapshot = entry.Snapshot });
+                            changes.Add(WithSource(new GuardChange { Kind = GuardChangeKind.Changed, Path = path, Name = name, PerUser = entry.PerUser, Snapshot = entry.Snapshot }));
                     }
                 }
             }
             foreach(GuardEntry entry in baseline.Entries)
             {
+                if(GuardLocks.IsPlaceholderPath(entry.Path)) continue;
                 if(seen.Contains(entry.Path)) continue;
                 changes.Add(new GuardChange
                 {
@@ -243,6 +258,17 @@ namespace Rmemu.Methods
         }
 
         // ------------------------------------------------------------------ 还原
+
+        /// <summary>给变动项附上已识别到的来源应用（认不出就不填，不影响其它字段）。</summary>
+        private static GuardChange WithSource(GuardChange change)
+        {
+            if(HijackSource.TryResolve(change.Path, out string app, out string executable))
+            {
+                change.SourceApp = app;
+                change.SourcePath = executable;
+            }
+            return change;
+        }
 
         /// <summary>按给定差异逐条还原；每个注册表项都是一次可撤销的 ChangeHistory 事务。</summary>
         internal static bool Restore(IReadOnlyList<GuardChange> changes, out string error)

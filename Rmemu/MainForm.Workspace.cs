@@ -459,6 +459,7 @@ namespace Rmemu
             }
             finally { syncingGuardOptions = false; }
             guardView.SetChanges(guardChanges);
+            guardView.SetLocks(GuardLocks.List());
             guardView.SetStatus(ContextGuard.HasBaseline, ContextGuard.BaselineTime, guardChanges.Count);
             if(guardCardStatus != null)
             {
@@ -488,6 +489,29 @@ namespace Rmemu
         private void GuardRestoreAll() => GuardRestore(guardChanges);
 
         private void GuardRestoreOne(GuardChange change) => GuardRestore(change == null ? null : new[] { change });
+
+        /// <summary>防劫持：先删掉应用新增的菜单项（走 ChangeHistory，可撤销），再在原路径建占位锁，以后它再也写不回来。</summary>
+        private void GuardBlock(GuardChange change)
+        {
+            if(change == null) return;
+            string app = string.IsNullOrEmpty(change.SourceApp) ? change.Name : change.SourceApp;
+            if(!ContextGuard.Restore(new[] { change }, out string error)) { ShowFeedback(error); return; }
+            if(!GuardLocks.Lock(change.Path, change.SourceApp, change.SourcePath, out error)) ShowFeedback(error);
+            else ShowFeedback(AppString.W("GuardBlockedDone", app));
+            guardChanges = ContextGuard.Check().ToList();
+            RefreshGuardView();
+        }
+
+        /// <summary>解除防劫持占位锁：去掉拒绝 ACE 并删除空占位键。</summary>
+        private void GuardUnlock(GuardLockRecord record)
+        {
+            if(record == null) return;
+            if(!GuardLocks.Unlock(record.Path, out string error)) { ShowFeedback(error); return; }
+            string app = string.IsNullOrEmpty(record.AppName) ? record.Name : record.AppName;
+            ShowFeedback(AppString.W("GuardUnlocked", app));
+            guardChanges = ContextGuard.Check().ToList();
+            RefreshGuardView();
+        }
 
         private void GuardRestore(IEnumerable<GuardChange> items)
         {
@@ -565,7 +589,7 @@ namespace Rmemu
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(AppString.W("RestartExplorerMenu"), null, (s, e) =>
             {
-                if(MessageBox.Show(this, AppString.W("RestartExplorerConfirm"), AppString.W("ApplyMenuChanges"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK)
+                if(AppMessageBox.Show(AppString.W("RestartExplorerConfirm"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, AppString.W("ApplyMenuChanges")) == DialogResult.OK)
                 {
                     ExternalProgram.RestartExplorer(); ExplorerRestarter.Hide(); ShowFeedback(AppString.W("ExplorerRestartRequested"));
                 }

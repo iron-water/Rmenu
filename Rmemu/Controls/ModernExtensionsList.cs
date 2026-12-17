@@ -170,26 +170,26 @@ namespace Rmemu.Controls
             BlockState state = ReadBlockState();
             if(state.Error != null || state.Machine)
             {
-                MessageBox.Show(this, state.Error ?? AppString.W("MachineBlocked"),
-                    AppString.W("ModernMenu"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                AppMessageBox.Show(state.Error ?? AppString.W("MachineBlocked"),
+                    MessageBoxButtons.OK, MessageBoxIcon.Information, AppString.W("ModernMenu"));
                 RefreshStatus();
                 return;
             }
             string action = state.User ? AppString.W("Unblock") : AppString.W("BlockClsid");
             string explanation = AppString.W("BlockConfirm", action, entry.Name, entry.ClassId.ToString("B"),
                 entry.BlockingNote, ModernExtensionCatalog.BlockedKey);
-            if(MessageBox.Show(this, explanation, AppString.W("ModernMenu"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if(AppMessageBox.Show(explanation, MessageBoxButtons.YesNo, MessageBoxIcon.Question, AppString.W("ModernMenu")) != DialogResult.Yes) return;
             if(!ChangeHistory.TrySetRegistryValue(AppString.W("BlockHistory", action, entry.Name),
                 @"HKEY_CURRENT_USER\" + ModernExtensionCatalog.BlockedKey, entry.ClassId.ToString("B"),
                 state.User ? null : "", RegistryValueKind.String, out string error))
             {
-                MessageBox.Show(this, error, AppString.W("ChangeFailed"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                AppMessageBox.Show(error, MessageBoxButtons.OK, MessageBoxIcon.Warning, AppString.W("ChangeFailed"));
                 return;
             }
             RefreshStatus();
             ExplorerRestarter.Show();
-            MessageBox.Show(this, AppString.W("BlockUpdated"),
-                AppString.W("NeedsExplorerRestart"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            AppMessageBox.Show(AppString.W("BlockUpdated"),
+                MessageBoxButtons.OK, MessageBoxIcon.Information, AppString.W("NeedsExplorerRestart"));
         }
 
         private BlockState ReadBlockState()
@@ -231,7 +231,7 @@ namespace Rmemu.Controls
             try { action(); }
             catch(Exception ex) when(ModernExtensionCatalog.IsReadError(ex) || ex is System.ComponentModel.Win32Exception
                 || ex is System.Runtime.InteropServices.ExternalException || ex is InvalidOperationException)
-            { MessageBox.Show(this, ex.Message, AppString.W("ActionFailed"), MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            { AppMessageBox.Show(ex.Message, MessageBoxButtons.OK, MessageBoxIcon.Warning, AppString.W("ActionFailed")); }
         }
 
 
@@ -242,7 +242,7 @@ namespace Rmemu.Controls
                 Text = title, StartPosition = FormStartPosition.CenterParent,
                 Size = new Size(840, 652).DpiZoom(), MinimumSize = new Size(540, 422).DpiZoom(),
             })
-            using(var box = new TextBox
+            using(var box = new FluentTextBox
             {
                 Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both,
                 WordWrap = false, Dock = DockStyle.Fill, Text = text,

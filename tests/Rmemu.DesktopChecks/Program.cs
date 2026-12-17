@@ -229,7 +229,7 @@ internal static class Program
                         if(list != null) RequireCritical(search, "search", visit);
                         else if(search.Visible) AddIssue("error", "unused-search-visible", context, "A page without a list still displays a nonfunctional search field.");
                         if(list != null && !search.Enabled) AddIssue("error", "search-disabled", context, "A loaded list has a disabled search box.");
-                        if(route.Category != 4 && route.Category != -1 && route.Category != -3 && list == null)
+                        if(route.Category != 4 && route.Category != -1 && route.Category != -3 && route.Category != -4 && list == null)
                             AddIssue("error", "missing-list", context, "A list route did not expose an active list.");
                         visit.Snapshots.Add(Capture(form, mode, size.Name, $"route-{route.Category}-{route.Index}", visit));
                         await CoverScrollPages(form, visit, mode, size.Name, route);
@@ -258,6 +258,8 @@ internal static class Program
         await Settle();
         var settings = (MyList)Field(form, "activeList")!;
         var search = (TextBox)Field(form, "searchBox")!;
+        Check(search.ContextMenuStrip != null && search.ContextMenuStrip.GetType().Name == "FluentMenu",
+            "text-editor-uses-fluent-menu", "Text editors should use the Fluent edit menu instead of the native Win32 edit menu.");
         Control[] before = settings.Controls.Cast<Control>().Where(c => c.Visible).ToArray();
         search.Text = before.First().Text;
         await Task.Delay(260);
@@ -311,6 +313,7 @@ internal static class Program
         form.GetType().GetMethod("ToggleMaximize", Members)!.Invoke(form, null);
         await Settle();
         Check(form.WindowState == FormWindowState.Normal && form.Size == restored, "custom-caption-restores-window", "The custom caption failed to restore the previous size.");
+        await CheckGuardViewFixture(form);
         Size originalMinimum = form.MinimumSize;
         form.MinimumSize = new Size(Scale(760, form.DeviceDpi), Scale(520, form.DeviceDpi));
         form.Size = new Size(Scale(800, form.DeviceDpi), Scale(560, form.DeviceDpi));
@@ -327,9 +330,51 @@ internal static class Program
         SaveReport();
     }
 
+    /// <summary>守护页的防劫持界面夹具：用假的来源与占位锁渲染一次，截图检查布局（不碰真实注册表）。</summary>
+    private static async Task CheckGuardViewFixture(Form form)
+    {
+        context = "guard-view-fixture";
+        Navigate(form, -4, 0);
+        await Settle();
+        var guard = Field(form, "guardView") as Control;
+        if(guard == null) { AddIssue("error", "guard-view-missing", context, "MainForm.guardView field was not found."); return; }
+        Type changeType = AppAssembly.GetType("Rmemu.Methods.GuardChange", true)!;
+        Type lockType = AppAssembly.GetType("Rmemu.Methods.GuardLockRecord", true)!;
+        Type kindType = AppAssembly.GetType("Rmemu.Methods.GuardChangeKind", true)!;
+        object changes = Activator.CreateInstance(typeof(List<>).MakeGenericType(changeType))!;
+        object change = Activator.CreateInstance(changeType)!;
+        changeType.GetProperty("Kind")!.SetValue(change, Enum.Parse(kindType, "Added"));
+        changeType.GetProperty("Path")!.SetValue(change, @"HKEY_CLASSES_ROOT\*\shell\GuardFixture");
+        changeType.GetProperty("Name")!.SetValue(change, "GuardFixture");
+        changeType.GetProperty("SourceApp")!.SetValue(change, "夸克网盘");
+        changeType.GetProperty("SourcePath")!.SetValue(change, @"C:\Program Files\Quark\ShellExt.dll");
+        ((System.Collections.IList)changes).Add(change);
+        object locks = Activator.CreateInstance(typeof(List<>).MakeGenericType(lockType))!;
+        object record = Activator.CreateInstance(lockType)!;
+        lockType.GetProperty("Path")!.SetValue(record, @"HKEY_CLASSES_ROOT\*\shell\GuardBlocked");
+        lockType.GetProperty("StorePath")!.SetValue(record, @"HKEY_CURRENT_USER\Software\Classes\*\shell\GuardBlocked");
+        lockType.GetProperty("Name")!.SetValue(record, "GuardBlocked");
+        lockType.GetProperty("AppName")!.SetValue(record, "夸克网盘");
+        lockType.GetProperty("AppPath")!.SetValue(record, @"C:\Program Files\Quark\ShellExt.dll");
+        lockType.GetProperty("CreatedUtc")!.SetValue(record, DateTimeOffset.Now);
+        ((System.Collections.IList)locks).Add(record);
+        guard.GetType().GetMethod("SetStatus", Members)!.Invoke(guard, new object[] { true, (DateTimeOffset?)DateTimeOffset.Now, 1 });
+        guard.GetType().GetMethod("SetChanges", Members)!.Invoke(guard, new object[] { changes });
+        guard.GetType().GetMethod("SetLocks", Members)!.Invoke(guard, new object[] { locks });
+        await Settle();
+        Capture(form, FluentTheme.Mode, "desktop", "guard-fixture", null);
+        if(Field(guard, "locksHost") is Control locksHost && (!locksHost.Visible || locksHost.Height <= 0))
+            AddIssue("error", "guard-locks-not-visible", context, "The blocked-apps panel did not become visible after SetLocks.");
+        if(Field(guard, "locksRows") is Control locksRows && locksRows.Controls.Count != 1)
+            AddIssue("error", "guard-locks-row-count", context, $"Expected one blocked-app row, found {locksRows.Controls.Count}.");
+        if(Field(guard, "rows") is Control changeRows && changeRows.Controls.Count != 1)
+            AddIssue("error", "guard-change-row-count", context, $"Expected one change row, found {changeRows.Controls.Count}.");
+        else Console.WriteLine("PASS guard-view-fixture-rendered");
+    }
+
     private static List<Route> ReadRoutes(Type type)
     {
-        var routes = new List<Route> { new(-1, 0, "Home"), new(-2, 0, "Windows 11 modern menus"), new(-3, 0, "Change history") };
+        var routes = new List<Route> { new(-1, 0, "Home"), new(-2, 0, "Windows 11 modern menus"), new(-3, 0, "Change history"), new(-4, 0, "Guard") };
         foreach(var source in new[] { ("GeneralItems", 0), ("TypeItems", 1), ("OtherRuleItems", 2), ("AboutItems", 4) })
         {
             if(type.GetField(source.Item1, Members)?.GetValue(null) is not string[] labels)

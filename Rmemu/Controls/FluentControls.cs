@@ -9,10 +9,12 @@ using System.Windows.Forms;
 
 namespace Rmemu.Controls
 {
-    /// <summary>WinUI 风格复选框：自绘 18px 圆角方框 + 强调色勾选，替代 Win32 原生勾选框外观。</summary>
-    public class FluentCheckBox : CheckBox
+    /// <summary>WinUI 风格复选框：自绘 18px 圆角方框 + 强调色勾选，替代 Win32 原生勾选框外观。
+    /// 悬停描边、勾选 / 取消的填充过渡都是时间基缓动（Fluent 2 Standard 曲线）。</summary>
+    public class FluentCheckBox : CheckBox, FluentMotion.IAnimated
     {
         private bool hovered;
+        private FluentTween hoverTween, checkTween;
 
         public FluentCheckBox()
         {
@@ -25,11 +27,39 @@ namespace Rmemu.Controls
             BackColor = FluentTheme.Background;
         }
 
-        protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hovered = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseEnter(EventArgs e) { hovered = true; StartHover(true); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hovered = false; StartHover(false); base.OnMouseLeave(e); }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
-        protected override void OnCheckedChanged(EventArgs e) { AdjustSize(); Invalidate(); base.OnCheckedChanged(e); }
+        protected override void OnEnabledChanged(EventArgs e) { hoverTween.Snap(0); Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnCheckedChanged(EventArgs e)
+        {
+            AdjustSize();
+            double target = CheckState == CheckState.Unchecked ? 0 : 1;
+            if(IsHandleCreated && !IsDisposed && FluentMotion.AnimationsEnabled)
+            {
+                checkTween.Start(target, FluentCurve.Standard, FluentMotion.Fast, FluentMotion.Now);
+                if(checkTween.Running) FluentMotion.Play(this);
+            }
+            else checkTween.Snap(target);
+            Invalidate();
+            base.OnCheckedChanged(e);
+        }
+        private void StartHover(bool value)
+        {
+            if(SystemInformation.HighContrast || !Enabled || !IsHandleCreated) { hoverTween.Snap(value ? 1 : 0); Invalidate(); return; }
+            hoverTween.Start(value ? 1 : 0, FluentCurve.Standard, FluentMotion.Fast, FluentMotion.Now);
+            if(hoverTween.Running || checkTween.Running) FluentMotion.Play(this);
+            Invalidate();
+        }
+        bool FluentMotion.IAnimated.Advance(double now)
+        {
+            if(IsDisposed) return false;
+            bool hoverRunning = hoverTween.Advance(now);
+            bool checkRunning = checkTween.Advance(now);
+            Invalidate();
+            return hoverRunning || checkRunning;
+        }
         protected override void OnTextChanged(EventArgs e) { AdjustSize(); Invalidate(); base.OnTextChanged(e); }
         protected override void OnFontChanged(EventArgs e) { AdjustSize(); Invalidate(); base.OnFontChanged(e); }
 
@@ -67,19 +97,25 @@ namespace Rmemu.Controls
             Rectangle boxRect = new Rectangle(1, Math.Max(0, top), box, box);
             bool hc = SystemInformation.HighContrast;
             bool enabled = Enabled;
-            bool check = CheckState != CheckState.Unchecked;
-            Color fill = check && enabled ? FluentTheme.Accent : Color.Empty;
-            Color border = !enabled ? FluentTheme.Border : check ? FluentTheme.Accent : hovered ? FluentTheme.Foreground : FluentTheme.Muted;
+            CheckState state = CheckState;
+            double hover = hc ? (hovered ? 1 : 0) : hoverTween.Value;
+            double check = hc ? (state == CheckState.Unchecked ? 0 : 1) : checkTween.Value;
+            Color background = BackColor;
+            Color accent = hc ? SystemColors.Highlight : FluentTheme.Accent;
+            Color idleBorder = FluentEase.Mix(FluentTheme.Muted, FluentTheme.Foreground, hover);
+            Color border = !enabled ? FluentTheme.Border : FluentEase.Mix(idleBorder, accent, check);
             using(GraphicsPath path = FluentCard.Rounded(boxRect, 4.DpiZoom()))
             {
-                if(check && enabled)
-                    using(Brush brush = new SolidBrush(fill)) g.FillPath(brush, path);
-                using(Pen pen = new Pen(border, check && enabled ? 1F : 1.2F)) g.DrawPath(pen, path);
+                if(check > 0.004)
+                    using(Brush brush = new SolidBrush(FluentEase.Mix(background, accent, check))) g.FillPath(brush, path);
+                using(Pen pen = new Pen(border, check < 0.5 ? 1.2F : 1F)) g.DrawPath(pen, path);
             }
-            if(check)
+            if(check > 0.02)
             {
-                Color glyph = !enabled ? FluentTheme.Muted : hc ? SystemColors.WindowText : FluentTheme.AccentForeground;
-                FluentIcons.Draw(g, CheckState == CheckState.Indeterminate ? "\uE738" : "\uE73E", boxRect, glyph, FluentIcons.SmallFont);
+                // 勾从方框底色里淡入：颜色在“填充色 → 勾选色”之间插值，与填充同步推进。
+                Color target = !enabled ? FluentTheme.Muted : hc ? SystemColors.WindowText : FluentTheme.AccentForeground;
+                Color glyph = FluentEase.Mix(FluentEase.Mix(background, accent, check), target, check);
+                FluentIcons.Draw(g, state == CheckState.Indeterminate ? "\uE738" : "\uE73E", boxRect, glyph, FluentIcons.SmallFont);
             }
             if(!string.IsNullOrEmpty(Text))
             {
@@ -88,15 +124,16 @@ namespace Rmemu.Controls
                 TextRenderer.DrawText(g, Text, Font, textRect, textColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
             }
-            if(Focused && ShowFocusCues)
+            if(FluentFocus.ShowRing(this))
                 FluentPaint.DrawFocusRing(g, new Rectangle(0, Math.Max(0, top - 2), box + 4, box + 4), 5.DpiZoom());
         }
     }
 
     /// <summary>WinUI 风格单选框（自绘圆形），与 <see cref="FluentCheckBox"/> 配套。</summary>
-    public class FluentRadioButton : RadioButton
+    public class FluentRadioButton : RadioButton, FluentMotion.IAnimated
     {
         private bool hovered;
+        private FluentTween hoverTween, checkTween;
 
         public FluentRadioButton()
         {
@@ -109,11 +146,38 @@ namespace Rmemu.Controls
             BackColor = FluentTheme.Background;
         }
 
-        protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hovered = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseEnter(EventArgs e) { hovered = true; StartHover(true); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hovered = false; StartHover(false); base.OnMouseLeave(e); }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
-        protected override void OnCheckedChanged(EventArgs e) { Invalidate(); base.OnCheckedChanged(e); }
+        protected override void OnEnabledChanged(EventArgs e) { hoverTween.Snap(0); Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnCheckedChanged(EventArgs e)
+        {
+            double target = Checked ? 1 : 0;
+            if(IsHandleCreated && !IsDisposed && FluentMotion.AnimationsEnabled)
+            {
+                checkTween.Start(target, FluentCurve.Standard, FluentMotion.Fast, FluentMotion.Now);
+                if(checkTween.Running) FluentMotion.Play(this);
+            }
+            else checkTween.Snap(target);
+            Invalidate();
+            base.OnCheckedChanged(e);
+        }
+        private void StartHover(bool value)
+        {
+            if(SystemInformation.HighContrast || !Enabled || !IsHandleCreated) { hoverTween.Snap(value ? 1 : 0); Invalidate(); return; }
+            hoverTween.Start(value ? 1 : 0, FluentCurve.Standard, FluentMotion.Fast, FluentMotion.Now);
+            if(hoverTween.Running || checkTween.Running) FluentMotion.Play(this);
+            Invalidate();
+        }
+        bool FluentMotion.IAnimated.Advance(double now)
+        {
+            if(IsDisposed) return false;
+            bool hoverRunning = hoverTween.Advance(now);
+            bool checkRunning = checkTween.Advance(now);
+            Invalidate();
+            return hoverRunning || checkRunning;
+        }
         protected override void OnTextChanged(EventArgs e) { AdjustSize(); Invalidate(); base.OnTextChanged(e); }
         protected override void OnFontChanged(EventArgs e) { AdjustSize(); Invalidate(); base.OnFontChanged(e); }
 
@@ -148,13 +212,21 @@ namespace Rmemu.Controls
             int size = CircleSize;
             int top = (Height - size) / 2;
             Rectangle circle = new Rectangle(1, Math.Max(0, top), size, size);
+            bool hc = SystemInformation.HighContrast;
             bool enabled = Enabled;
-            Color border = !enabled ? FluentTheme.Border : Checked ? FluentTheme.Accent : hovered ? FluentTheme.Foreground : FluentTheme.Muted;
-            using(Pen pen = new Pen(border, Checked ? 1.6F : 1.2F)) g.DrawEllipse(pen, circle);
-            if(Checked)
+            double hover = hc ? (hovered ? 1 : 0) : hoverTween.Value;
+            double check = hc ? (Checked ? 1 : 0) : checkTween.Value;
+            Color accent = hc ? SystemColors.Highlight : FluentTheme.Accent;
+            Color idleBorder = FluentEase.Mix(FluentTheme.Muted, FluentTheme.Foreground, hover);
+            Color border = !enabled ? FluentTheme.Border : FluentEase.Mix(idleBorder, accent, check);
+            using(Pen pen = new Pen(border, 1.2F + 0.4F * (float)check)) g.DrawEllipse(pen, circle);
+            if(check > 0.02)
             {
-                int dot = Math.Max(2, (int)(size * 0.42));
-                using(Brush brush = new SolidBrush(enabled ? FluentTheme.Accent : FluentTheme.Muted))
+                // WinUI 单选：内点从中心长出并渐显。
+                int dot = Math.Max(1, (int)Math.Round(size * 0.42 * check));
+                Color dotColor = !enabled ? FluentEase.Mix(BackColor, FluentTheme.Muted, check)
+                    : FluentEase.Mix(BackColor, accent, check);
+                using(Brush brush = new SolidBrush(dotColor))
                     g.FillEllipse(brush, circle.Left + (size - dot) / 2, circle.Top + (size - dot) / 2, dot, dot);
             }
             if(!string.IsNullOrEmpty(Text))
@@ -163,7 +235,7 @@ namespace Rmemu.Controls
                 TextRenderer.DrawText(g, Text, Font, textRect, enabled ? ForeColor : FluentTheme.Muted,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
             }
-            if(Focused && ShowFocusCues)
+            if(FluentFocus.ShowRing(this))
                 FluentPaint.DrawFocusRing(g, new Rectangle(0, Math.Max(0, top - 2), size + 4, size + 4), 5.DpiZoom());
         }
     }
@@ -183,13 +255,14 @@ namespace Rmemu.Controls
     /// <summary>WinUI 风格数字框（替代 Win32 NumericUpDown）：4px 圆角输入框 + 上下步进；点击文本可直接输入。
     /// 保持与 NumericUpDown 相近的 Value/Minimum/Maximum/ValueChanged 语义。
     /// </summary>
-    public class FluentNumberBox : Control
+    public class FluentNumberBox : Control, FluentMotion.IAnimated
     {
         private decimal value;
         private decimal minimum;
         private decimal maximum = 100;
         private decimal increment = 1;
         private bool hovered;
+        private FluentTween hoverTween;
         private bool hasValue;
         private TextBox editor;
         private bool editing;
@@ -261,7 +334,7 @@ namespace Rmemu.Controls
         public event EventHandler ValueChanged;
 
         protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); if(editor != null) editor.Font = Font; Invalidate(); }
-        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); if(editor != null) editor.Enabled = Enabled; Invalidate(); }
+        protected override void OnEnabledChanged(EventArgs e) { hoverTween.Snap(0); base.OnEnabledChanged(e); if(editor != null) editor.Enabled = Enabled; Invalidate(); }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e)
         {
@@ -269,8 +342,22 @@ namespace Rmemu.Controls
             Invalidate();
             base.OnLostFocus(e);
         }
-        protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hovered = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseEnter(EventArgs e) { hovered = true; StartHover(true); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hovered = false; StartHover(false); base.OnMouseLeave(e); }
+        private void StartHover(bool value)
+        {
+            if(SystemInformation.HighContrast || !Enabled || !IsHandleCreated) { hoverTween.Snap(value ? 1 : 0); Invalidate(); return; }
+            hoverTween.Start(value ? 1 : 0, FluentCurve.Standard, FluentMotion.Fast, FluentMotion.Now);
+            if(hoverTween.Running) FluentMotion.Play(this);
+            Invalidate();
+        }
+        bool FluentMotion.IAnimated.Advance(double now)
+        {
+            if(IsDisposed) return false;
+            bool running = hoverTween.Advance(now);
+            Invalidate();
+            return running;
+        }
 
         private string Format(decimal number) => number.ToString("0.####", System.Globalization.CultureInfo.CurrentCulture);
 
@@ -318,7 +405,7 @@ namespace Rmemu.Controls
             editing = true;
             if(editor == null)
             {
-                editor = new TextBox
+                editor = new FluentTextBox
                 {
                     BorderStyle = BorderStyle.None,
                     TextAlign = textAlign,
@@ -363,7 +450,8 @@ namespace Rmemu.Controls
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Parent?.BackColor ?? FluentTheme.Background);
             Rectangle bounds = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
-            FluentPaint.DrawTextControl(g, bounds, hovered, Focused && !editing, Enabled);
+            double hover = SystemInformation.HighContrast ? (hovered ? 1 : 0) : hoverTween.Value;
+            FluentPaint.DrawTextControl(g, bounds, hover, Focused && !editing, Enabled);
             if(editing) return;
             string text = hasValue ? Format(value) : "0";
             TextFormatFlags align = textAlign == HorizontalAlignment.Right ? TextFormatFlags.Right
@@ -423,12 +511,13 @@ namespace Rmemu.Controls
     /// 现代无边框对话框基类：DWM 圆角 + 主题细边框 + 自绘标题栏（标题/关闭按钮/可拖动），Esc 关闭。
     /// 子类沿用既有的 Dock/布局代码，基类只负责窗框与标题条。
     /// </summary>
-    public class FluentDialog : Form
+    public class FluentDialog : Form, FluentMotion.IAnimated
     {
         private readonly Panel captionBar;
         private readonly Label captionTitle;
         private readonly FluentButton captionClose;
         private bool closeBox = true;
+        private FluentTween fadeTween;
 
         public FluentDialog()
         {
@@ -496,6 +585,24 @@ namespace Rmemu.Controls
         {
             base.OnShown(e);
             FluentTheme.Apply(this);
+            // 无边框窗口失去了系统自带的打开动画：自己做一次 250ms 淡入（Enter 曲线）；
+            // 系统关闭了“显示动画”或高对比度时直接显示。
+            if(Opacity < 1 && FluentMotion.AnimationsEnabled)
+            {
+                fadeTween.Snap(0);
+                fadeTween.Start(1, FluentCurve.Enter, FluentMotion.Normal, FluentMotion.Now);
+                if(fadeTween.Running) FluentMotion.Play(this);
+                else Opacity = 1;
+            }
+        }
+
+        bool FluentMotion.IAnimated.Advance(double now)
+        {
+            if(IsDisposed) return false;
+            bool running = fadeTween.Advance(now);
+            double value = fadeTween.Value;
+            Opacity = value < 0 ? 0 : value > 1 ? 1 : Math.Round(value, 3);
+            return running;
         }
 
         protected override void OnLoad(EventArgs e)
@@ -503,6 +610,7 @@ namespace Rmemu.Controls
             // 让标题条在停靠顺序里最后处理（占据顶部），其余 Dock=Fill 的内容占剩余区域。
             if(Controls.Contains(captionBar)) captionBar.SendToBack();
             base.OnLoad(e);
+            if(TopLevel && IsHandleCreated && Opacity >= 1 && FluentMotion.AnimationsEnabled) Opacity = 0;
         }
 
         protected override void OnHandleCreated(EventArgs e)

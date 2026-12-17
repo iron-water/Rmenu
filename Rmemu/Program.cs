@@ -48,7 +48,8 @@ namespace Rmemu
             {
                 string message = AppString.W("UnexpectedError") + "\r\n" + exception.Message;
                 if(logPath != null) message += "\r\n" + AppString.W("ErrorLogPath", logPath);
-                MessageBox.Show(message, AppString.General.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                try { AppMessageBox.Show(message, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                catch(Exception) { MessageBox.Show(message, AppString.General.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error); }
             }
             catch(Exception) { /* 提示失败时也不能再次抛出。 */ }
         }

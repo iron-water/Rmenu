@@ -271,7 +271,7 @@ namespace Rmemu
         {
             var panel = new FluentCard { Dock = DockStyle.Bottom, Height = 112.DpiZoom(), Visible = false, Padding = new Padding(16, 10, 16, 10).DpiZoom(), Name = "SourceInspector" };
             selectedName = new Label { Dock = DockStyle.Top, Height = 25.DpiZoom(), AutoEllipsis = true, Font = new Font(FluentTheme.BodyFont.FontFamily, 10F, FontStyle.Bold) };
-            selectedSource = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, ScrollBars = ScrollBars.Vertical, AccessibleName = AppString.W("SourceAndCommand") };
+            selectedSource = new FluentTextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, ScrollBars = ScrollBars.Vertical, AccessibleName = AppString.W("SourceAndCommand") };
             var actions = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 216.DpiZoom(), Padding = new Padding(12, 8, 0, 0).DpiZoom(), WrapContents = true };
             detailsButton = MakeButton(AppString.W("ItemActions"), ShowInspectedMenu, 92);
             sourceButton = MakeButton(AppString.W("CopySource"), CopyInspectedSource, 92);
@@ -357,6 +357,8 @@ namespace Rmemu
             view.CheckRequested += GuardCheckNow;
             view.RestoreRequested += GuardRestoreAll;
             view.RestoreOneRequested += GuardRestoreOne;
+            view.BlockRequested += GuardBlock;
+            view.UnlockRequested += GuardUnlock;
             view.OptionsChanged += () =>
             {
                 if(syncingGuardOptions) return;

@@ -169,7 +169,7 @@ namespace Rmemu.Ui
                 using(Brush brush = new SolidBrush(FluentTheme.Accent))
                     e.Graphics.FillRectangle(brush, 12, Height - 3, Math.Max(1, Width - 24), 3);
             }
-            if(Focused && ShowFocusCues)
+            if(FluentFocus.ShowRing(this))
                 ControlPaint.DrawFocusRectangle(e.Graphics, new Rectangle(2, 2, Width - 5, Height - 5), FluentTheme.Foreground, BackColor);
         }
 

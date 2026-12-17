@@ -98,6 +98,7 @@ namespace Rmemu.Ui
             mode = NormalizeMode(savedMode);
             initialized = true;
             uiContext = SynchronizationContext.Current;
+            FluentFocus.Initialize();
             UpdatePalette();
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
             Application.ApplicationExit += OnApplicationExit;
@@ -187,6 +188,7 @@ namespace Rmemu.Ui
         {
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             Application.ApplicationExit -= OnApplicationExit;
+            FluentMotion.Shutdown();
             roots.Clear();
             Changed = null;
             initialized = false;
@@ -316,7 +318,16 @@ namespace Rmemu.Ui
             control.ForeColor = control.Enabled ? Foreground : Muted;
             if(control is Label label && (label.Name == "Separator" || label.Dock == DockStyle.Right && label.Width == 1))
                 label.BackColor = Border;
-            if(control is TextBoxBase textBox) textBox.BackColor = Surface;
+            if(control is TextBoxBase textBox)
+            {
+                textBox.BackColor = Surface;
+                // 系统自带的 Win32 编辑菜单在深色界面里是一块浅色方框：统一换成 FluentMenu。
+                if(textBox.ContextMenuStrip == null && !(control is Form))
+                {
+                    try { textBox.ContextMenuStrip = FluentTextMenu.Create(textBox); }
+                    catch(InvalidOperationException) { }
+                }
+            }
             if(control is LinkLabel link)
             {
                 link.LinkColor = Accent;

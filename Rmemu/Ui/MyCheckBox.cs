@@ -12,8 +12,8 @@ namespace Rmemu.Ui
     [DefaultProperty("Checked")]
     public class MyCheckBox : PictureBox, FluentMotion.IAnimated
     {
-        private double knobPosition;
-        private double knobTarget;
+        private FluentTween knobTween;
+        private FluentTween hoverTween;
 
         public MyCheckBox()
         {
@@ -51,14 +51,15 @@ namespace Rmemu.Ui
             _Checked = value;
             Image = value ? TurnOnImage : TurnOffImage;
             // 只有用户主动切换（或已展示后的状态变化）才做滑块动画；列表批量加载时不启动动画。
-            if(animateNext && IsHandleCreated && !IsDisposed && !SystemInformation.HighContrast)
+            if(animateNext && IsHandleCreated && !IsDisposed && FluentMotion.AnimationsEnabled)
             {
-                knobTarget = value ? 1 : 0;
+                // WinUI ToggleSwitch 滑块：约 167ms，Standard（快起缓停）曲线。
+                knobTween.Start(value ? 1 : 0, FluentCurve.Standard, FluentMotion.Fast, FluentMotion.Now);
                 FluentMotion.Play(this);
             }
             else
             {
-                knobTarget = knobPosition = value ? 1 : 0;
+                knobTween.Snap(value ? 1 : 0);
             }
             animateNext = false;
             Invalidate();
@@ -67,14 +68,24 @@ namespace Rmemu.Ui
 
         private bool animateNext;
 
-        bool FluentMotion.IAnimated.Advance(double seconds)
+        protected override void OnMouseEnter(EventArgs e) { StartHover(true); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { StartHover(false); base.OnMouseLeave(e); }
+        protected override void OnEnabledChanged(EventArgs e) { hoverTween.Snap(0); Invalidate(); base.OnEnabledChanged(e); }
+        private void StartHover(bool value)
+        {
+            if(SystemInformation.HighContrast || !Enabled || !IsHandleCreated) { hoverTween.Snap(0); return; }
+            hoverTween.Start(value ? 1 : 0, FluentCurve.Standard, FluentMotion.Fast, FluentMotion.Now);
+            if(hoverTween.Running || knobTween.Running) FluentMotion.Play(this);
+            Invalidate();
+        }
+
+        bool FluentMotion.IAnimated.Advance(double now)
         {
             if(IsDisposed) return false;
-            double next = FluentEase.Approach(knobPosition, knobTarget, seconds, 0.10);
-            bool keepGoing = next != knobPosition;
-            knobPosition = next;
+            bool knobRunning = knobTween.Advance(now);
+            bool hoverRunning = hoverTween.Advance(now);
             Invalidate();
-            return keepGoing;
+            return knobRunning || hoverRunning;
         }
 
         public Func<bool> PreCheckChanging;
@@ -122,7 +133,6 @@ namespace Rmemu.Ui
         }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
-        protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
 
         internal void ApplyTheme() => Invalidate();
 
@@ -138,11 +148,14 @@ namespace Rmemu.Ui
                 int trackHeight = Math.Min(20.DpiZoom(), Math.Max(4, Height - 4.DpiZoom()));
                 Rectangle track = new Rectangle((Width - trackWidth) / 2, (Height - trackHeight) / 2, trackWidth, trackHeight);
                 int diameter = Math.Max(1, track.Height);
-                double t = SystemInformation.HighContrast ? (Checked ? 1 : 0) : FluentEase.Out(knobPosition);
+                bool hc = SystemInformation.HighContrast;
+                double t = hc ? (Checked ? 1 : 0) : knobTween.Value;
+                double hover = hc ? 0 : hoverTween.Value;
                 Color parent = BackColor;
                 Color fill = !Enabled ? FluentEase.Mix(parent, FluentTheme.Border, 0.35)
                     : FluentEase.Mix(parent, FluentTheme.Accent, t);
-                Color outline = !Enabled ? FluentTheme.Border : FluentEase.Mix(FluentTheme.Muted, FluentTheme.Accent, t);
+                Color outline = !Enabled ? FluentTheme.Border
+                    : FluentEase.Mix(FluentEase.Mix(FluentTheme.Muted, FluentTheme.Foreground, hover), FluentTheme.Accent, t);
                 using(GraphicsPath path = new GraphicsPath())
                 {
                     path.AddArc(track.Left, track.Top, diameter, diameter, 90, 180);
@@ -162,7 +175,7 @@ namespace Rmemu.Ui
                 using(Brush brush = new SolidBrush(knobColor))
                     g.FillEllipse(brush, knobX, track.Top + (track.Height - knob) / 2, knob, knob);
             }
-            if(Focused && ShowFocusCues)
+            if(FluentFocus.ShowRing(this))
                 FluentPaint.DrawFocusRing(e.Graphics, new Rectangle(1, 1, Math.Max(1, Width - 3), Math.Max(1, Height - 3)), 4.DpiZoom());
         }
 

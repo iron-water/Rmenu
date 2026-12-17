@@ -544,7 +544,7 @@ namespace Rmemu.Ui
                     TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter | TextFormatFlags.Left
                     | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
             }
-            if(Focused && ShowFocusCues)
+            if(FluentFocus.ShowRing(this))
                 FluentPaint.DrawFocusRing(g, new Rectangle(2.DpiZoom(), 2.DpiZoom(),
                     Math.Max(1, Width - 4.DpiZoom() - 1), Math.Max(1, Height - 4.DpiZoom() - 1)), 4.DpiZoom());
         }

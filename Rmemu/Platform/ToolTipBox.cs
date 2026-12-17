@@ -69,6 +69,12 @@ namespace Rmemu.Platform
             Shared.SetToolTip(ctr, tip);
         }
 
+        /// <summary>清掉某个控件上已设的提示文本。</summary>
+        public static void ClearToolTip(Control ctr)
+        {
+            if(ctr != null) Shared.SetToolTip(ctr, string.Empty);
+        }
+
         public static void SetToolTip(ToolStripItem item, string tip)
         {
             //必须先设置item的Owner

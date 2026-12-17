@@ -180,14 +180,12 @@ namespace Rmemu.Controls
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public int WindowStyle { get; set; }
 
-        readonly ToolTip ttpInfo = new ToolTip { InitialDelay = 1 };
-
         protected override void OnClick(EventArgs e)
         {
             if(this.Checked)
             {
                 this.Checked = false;
-                ttpInfo.RemoveAll();
+                ToolTipBox.ClearToolTip(this);
             }
             else
             {
@@ -197,7 +195,7 @@ namespace Rmemu.Controls
                     this.Verb = dlg.Verb;
                     this.WindowStyle = dlg.WindowStyle;
                     this.Checked = true;
-                    ttpInfo.SetToolTip(this, $"Verb: \"{Verb}\"\nWindowStyle: {WindowStyle}");
+                    ToolTipBox.SetToolTip(this, $"Verb: \"{Verb}\"\nWindowStyle: {WindowStyle}");
                 }
             }
         }

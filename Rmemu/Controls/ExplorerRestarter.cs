@@ -25,7 +25,7 @@ namespace Rmemu.Controls
             BtnRestart.MouseDown += (sender, e) =>
             {
                 if(e.Button != MouseButtons.Left) return;
-                if(MessageBox.Show(this, AppString.W("ExplorerRestartWarn"), AppString.W("ApplyMenuChanges"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+                if(AppMessageBox.Show(AppString.W("ExplorerRestartWarn"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, AppString.W("ApplyMenuChanges")) != DialogResult.OK) return;
                 ExternalProgram.RestartExplorer();
                 this.Visible = false;
             };
