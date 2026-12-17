@@ -14,6 +14,8 @@ namespace Rmemu.Controls
     {
         //Segoe Fluent Icons 只在 Windows 11 随系统提供；Windows 10 用同码位的 Segoe MDL2 Assets。
         internal static readonly Font Font = new Font(ResolveFamily(), 12F);
+        /// <summary>标题栏/下拉箭头等小图标用。</summary>
+        internal static readonly Font SmallFont = new Font(Font.FontFamily, 10F);
 
         private static string ResolveFamily()
         {
@@ -25,22 +27,56 @@ namespace Rmemu.Controls
             return "Segoe UI";
         }
 
-        internal static void Draw(Graphics graphics, string glyph, Rectangle bounds, Color color)
+        internal static void Draw(Graphics graphics, string glyph, Rectangle bounds, Color color, Font font = null)
         {
-            if(!string.IsNullOrEmpty(glyph)) TextRenderer.DrawText(graphics, glyph, Font, bounds, color,
+            if(!string.IsNullOrEmpty(glyph)) TextRenderer.DrawText(graphics, glyph, font ?? Font, bounds, color,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
         }
     }
 
-    internal sealed class FluentButton : Button
+    /// <summary>WinUI 3 通用绘制：两色焦点环与文本输入框（填充 + 描边 + 底部强调线）。</summary>
+    internal static class FluentPaint
+    {
+        internal static void DrawFocusRing(Graphics graphics, Rectangle bounds, int radius)
+        {
+            using(GraphicsPath outer = FluentCard.Rounded(bounds, radius))
+            using(var pen = new Pen(FluentTheme.Foreground, 2F)) graphics.DrawPath(pen, outer);
+            Rectangle inner = Rectangle.Inflate(bounds, -2, -2);
+            if(inner.Width <= 2 || inner.Height <= 2) return;
+            using(GraphicsPath path = FluentCard.Rounded(inner, Math.Max(1, radius - 1)))
+            using(var pen = new Pen(FluentTheme.Background, 1F)) graphics.DrawPath(pen, path);
+        }
+
+        internal static void DrawTextControl(Graphics g, Rectangle bounds, bool hovered, bool focused, bool enabled)
+        {
+            int radius = 4.DpiZoom();
+            Color fill = !enabled ? FluentTheme.ControlFill : hovered ? FluentTheme.ControlFillHover : FluentTheme.ControlFill;
+            using(GraphicsPath path = FluentCard.Rounded(bounds, radius))
+            {
+                using(var brush = new SolidBrush(fill)) g.FillPath(brush, path);
+                using(var pen = new Pen(FluentTheme.Border)) g.DrawPath(pen, path);
+            }
+            // WinUI 文本框/下拉框的底部描边比其余边略深，聚焦时换成 2px 强调色。
+            bool accent = focused && enabled;
+            using(var pen = new Pen(accent ? FluentTheme.Accent : FluentTheme.BorderStrong, accent ? 2F : 1F))
+                g.DrawLine(pen, bounds.Left + radius, bounds.Bottom, bounds.Right - radius, bounds.Bottom);
+        }
+    }
+
+    internal sealed class FluentButton : Button, FluentMotion.IAnimated
     {
         private bool hovered;
         private bool pressed;
+        private bool hoverTarget, pressTarget;
+        private double hoverAmount, pressAmount;
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Primary { get; set; }
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Quiet { get; set; }
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool Selected { get; set; }
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public string Glyph { get; set; }
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool IsNavigation { get; set; }
+        /// <summary>窗口关闭按钮：悬停变成系统红底白字（WinUI 标题栏标准行为）。</summary>
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool DangerHover { get; set; }
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public Font GlyphFont { get; set; }
 
         public FluentButton()
         {
@@ -63,13 +99,47 @@ namespace Rmemu.Controls
         protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); if(AutoFit && !IsNavigation) Width = FitWidth(Width); }
         protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); if(AutoFit && !IsNavigation) Width = FitWidth(Width); }
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public bool AutoFit { get; set; } = true;
-        protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hovered = pressed = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnMouseDown(MouseEventArgs e) { pressed = e.Button == MouseButtons.Left; Invalidate(); base.OnMouseDown(e); }
-        protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
+        protected override void OnMouseEnter(EventArgs e) { hovered = true; StartAnimation(true, pressTarget); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            hovered = pressed = false;
+            StartAnimation(false, false);
+            base.OnMouseLeave(e);
+        }
+        protected override void OnMouseDown(MouseEventArgs e) { pressed = e.Button == MouseButtons.Left; StartAnimation(hoverTarget, pressed); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { pressed = false; StartAnimation(hoverTarget, false); base.OnMouseUp(e); }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
-        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnEnabledChanged(EventArgs e) { hoverTarget = pressTarget = false; hoverAmount = pressAmount = 0; Invalidate(); base.OnEnabledChanged(e); }
+
+        private void StartAnimation(bool hover, bool press)
+        {
+            // 高对比度/未启用时不做过渡，直接切状态（WinUI 在 HC 下也不做动效）。
+            if(SystemInformation.HighContrast || !Enabled)
+            {
+                hoverAmount = hover ? 1 : 0;
+                pressAmount = press ? 1 : 0;
+                hoverTarget = hover;
+                pressTarget = press;
+                Invalidate();
+                return;
+            }
+            hoverTarget = hover;
+            pressTarget = press;
+            FluentMotion.Play(this);
+        }
+
+        bool FluentMotion.IAnimated.Advance(double seconds)
+        {
+            if(IsDisposed) return false;
+            double h = FluentEase.Approach(hoverAmount, hoverTarget ? 1 : 0, seconds);
+            double p = FluentEase.Approach(pressAmount, pressTarget ? 1 : 0, seconds);
+            bool keepGoing = h != hoverAmount || p != pressAmount;
+            hoverAmount = h;
+            pressAmount = p;
+            Invalidate();
+            return keepGoing;
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -78,29 +148,67 @@ namespace Rmemu.Controls
             Color parent = Parent?.BackColor ?? FluentTheme.Background;
             g.Clear(parent);
             Rectangle bounds = new Rectangle(1, 1, Math.Max(1, Width - 3), Math.Max(1, Height - 3));
-            Color fill = Primary && Enabled ? FluentTheme.Accent : Selected || hovered && Enabled ? FluentTheme.Hover : Quiet ? parent : FluentTheme.Surface;
-            bool highlighted = SystemInformation.HighContrast && Enabled && (Primary || Selected || hovered);
-            Color textColor = highlighted ? SystemColors.HighlightText : !Enabled ? FluentTheme.Muted : Primary ? (FluentTheme.IsDark ? Color.FromArgb(20, 20, 20) : Color.White) : FluentTheme.Foreground;
-            if(Primary && Enabled && pressed) fill = ControlPaint.Dark(fill, .08F);
-            using(GraphicsPath path = FluentCard.Rounded(bounds, 5.DpiZoom()))
+            int radius = 4.DpiZoom();
+            bool hc = SystemInformation.HighContrast;
+            double h = hc ? (hovered ? 1 : 0) : hoverAmount;
+            double p = hc ? (pressed ? 1 : 0) : pressAmount;
+            if(!Enabled) { h = 0; p = 0; }
+            Color fill, stroke = Color.Empty, textColor;
+            if(DangerHover)
+            {
+                fill = FluentEase.Mix(parent, Enabled ? FluentTheme.Danger : parent, h);
+                textColor = FluentEase.Mix(FluentTheme.Foreground, Color.White, h);
+                if(hc && hovered) textColor = SystemColors.HighlightText;
+            }
+            else if(Primary)
+            {
+                fill = Enabled
+                    ? FluentEase.Mix(FluentEase.Mix(FluentTheme.Accent, FluentTheme.AccentHover, h), FluentTheme.AccentPressed, p)
+                    : FluentTheme.ControlFill;
+                textColor = !Enabled ? FluentTheme.Muted : hc ? SystemColors.HighlightText : FluentTheme.AccentForeground;
+            }
+            else if(IsNavigation)
+            {
+                fill = Selected ? FluentTheme.NavSelected
+                    : FluentEase.Mix(FluentEase.Mix(parent, FluentTheme.Subtle, h), FluentTheme.SubtlePressed, p);
+                textColor = !Enabled ? FluentTheme.Muted : hc && (Selected || hovered) ? SystemColors.HighlightText : FluentTheme.Foreground;
+            }
+            else if(Quiet)
+            {
+                Color baseFill = Selected ? FluentTheme.Subtle : parent;
+                fill = Enabled ? FluentEase.Mix(FluentEase.Mix(baseFill, FluentTheme.Subtle, h), FluentTheme.SubtlePressed, p) : parent;
+                textColor = !Enabled ? FluentTheme.Muted : hc && hovered ? SystemColors.HighlightText : FluentTheme.Foreground;
+            }
+            else
+            {
+                fill = Enabled
+                    ? FluentEase.Mix(FluentEase.Mix(FluentTheme.ControlFill, FluentTheme.ControlFillHover, h), FluentTheme.ControlFillPressed, p)
+                    : parent;
+                stroke = FluentTheme.Border;
+                textColor = !Enabled ? FluentTheme.Muted : hc && hovered ? SystemColors.HighlightText : FluentTheme.Foreground;
+            }
+            using(GraphicsPath path = FluentCard.Rounded(bounds, radius))
             {
                 using(var brush = new SolidBrush(fill)) g.FillPath(brush, path);
-                if(!Quiet && !Primary && !IsNavigation)
-                    using(var pen = new Pen(FluentTheme.Border)) g.DrawPath(pen, path);
-                if(Focused && ShowFocusCues)
-                    using(var pen = new Pen(FluentTheme.Accent, 1.5F)) g.DrawPath(pen, path);
+                if(!stroke.IsEmpty) using(var pen = new Pen(stroke)) g.DrawPath(pen, path);
+            }
+            // 导航选中：WinUI NavigationView 的左侧强调色指示条。
+            if(IsNavigation && Selected)
+            {
+                Rectangle pill = new Rectangle(1, Height / 2 - 8.DpiZoom(), 3.DpiZoom(), 16.DpiZoom());
+                using(GraphicsPath pillPath = FluentCard.Rounded(pill, 2.DpiZoom()))
+                using(var brush = new SolidBrush(hc ? SystemColors.Highlight : FluentTheme.Accent)) g.FillPath(brush, pillPath);
             }
             int inset = 12.DpiZoom();
-            if(IsNavigation && Selected)
-                using(var brush = new SolidBrush(FluentTheme.Accent)) g.FillRectangle(brush, 1, Height / 2 - 8.DpiZoom(), 3.DpiZoom(), 16.DpiZoom());
             bool hasText = !string.IsNullOrEmpty(Text);
             int iconWidth = string.IsNullOrEmpty(Glyph) ? 0 : 26.DpiZoom();
             if(iconWidth > 0)
-                FluentIcons.Draw(g, Glyph, hasText ? new Rectangle(inset, 0, iconWidth, Height) : ClientRectangle, textColor);
+                FluentIcons.Draw(g, Glyph, hasText ? new Rectangle(inset, 0, iconWidth, Height) : ClientRectangle, textColor, GlyphFont);
             Rectangle text = new Rectangle(inset + iconWidth, 0, Math.Max(1, Width - inset * 2 - iconWidth), Height);
             TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
             flags |= IsNavigation || TextAlign == ContentAlignment.MiddleLeft ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
             if(hasText) TextRenderer.DrawText(g, Text, Font, text, textColor, flags);
+            if(Focused && ShowFocusCues) FluentPaint.DrawFocusRing(g, bounds, radius);
         }
     }
 
@@ -131,7 +239,7 @@ namespace Rmemu.Controls
             TabStop = true;
             Cursor = Cursors.Hand;
             AccessibleRole = AccessibleRole.ComboBox;
-            Height = 34.DpiZoom();
+            Height = 32.DpiZoom();
         }
         protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hovered = false; Invalidate(); base.OnMouseLeave(e); }
@@ -193,16 +301,13 @@ namespace Rmemu.Controls
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.Clear(Parent?.BackColor ?? FluentTheme.Background);
-            using(GraphicsPath path = FluentCard.Rounded(new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3)), 5.DpiZoom()))
-            {
-                using(var brush = new SolidBrush(hovered && Enabled ? FluentTheme.Hover : FluentTheme.Surface)) e.Graphics.FillPath(brush, path);
-                using(var pen = new Pen(Focused ? FluentTheme.Accent : FluentTheme.Border)) e.Graphics.DrawPath(pen, path);
-            }
+            Rectangle bounds = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
+            FluentPaint.DrawTextControl(e.Graphics, bounds, hovered, Focused, Enabled);
             string value = SelectedIndex >= 0 ? Items[SelectedIndex].ToString() : AppString.W("SelectLocation");
-            Color color = Enabled && hovered && SystemInformation.HighContrast ? SystemColors.HighlightText : Enabled ? FluentTheme.Foreground : FluentTheme.Muted;
+            Color color = !Enabled ? FluentTheme.Muted : SystemInformation.HighContrast && hovered ? SystemColors.HighlightText : FluentTheme.Foreground;
             TextRenderer.DrawText(e.Graphics, value, Font, new Rectangle(12.DpiZoom(), 0, Math.Max(1, Width - 44.DpiZoom()), Height), color,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-            FluentIcons.Draw(e.Graphics, "\uE70D", new Rectangle(Width - 30.DpiZoom(), 0, 24.DpiZoom(), Height), color);
+            FluentIcons.Draw(e.Graphics, "\uE70D", new Rectangle(Width - 30.DpiZoom(), 0, 24.DpiZoom(), Height), FluentTheme.Muted, FluentIcons.SmallFont);
         }
     }
 
@@ -212,7 +317,7 @@ namespace Rmemu.Controls
         public FluentSearchBox()
         {
             DoubleBuffered = true;
-            Height = 34.DpiZoom();
+            Height = 32.DpiZoom();
             Editor = new TextBox { BorderStyle = BorderStyle.None, PlaceholderText = AppString.W("SearchPlaceholder"), AccessibleName = AppString.W("SearchList") };
             Controls.Add(Editor);
             Editor.GotFocus += (s, e) => Invalidate();
@@ -230,12 +335,9 @@ namespace Rmemu.Controls
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.Clear(Parent?.BackColor ?? FluentTheme.Background);
-            using(GraphicsPath path = FluentCard.Rounded(new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3)), 5.DpiZoom()))
-            {
-                using(var brush = new SolidBrush(FluentTheme.Surface)) e.Graphics.FillPath(brush, path);
-                using(var pen = new Pen(Editor.Focused ? FluentTheme.Accent : FluentTheme.Border)) e.Graphics.DrawPath(pen, path);
-            }
-            FluentIcons.Draw(e.Graphics, "\uE721", new Rectangle(8.DpiZoom(), 0, 24.DpiZoom(), Height), FluentTheme.Muted);
+            Rectangle bounds = new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3));
+            FluentPaint.DrawTextControl(e.Graphics, bounds, false, Editor.Focused, true);
+            FluentIcons.Draw(e.Graphics, "\uE721", new Rectangle(10.DpiZoom(), 0, 24.DpiZoom(), Height), FluentTheme.Muted, FluentIcons.SmallFont);
         }
     }
 
@@ -259,7 +361,8 @@ namespace Rmemu.Controls
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.Clear(Parent?.BackColor ?? FluentTheme.Background);
-            using(GraphicsPath path = Rounded(new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3)), 7.DpiZoom()))
+            // WinUI 3 卡片：8px 圆角 + 1px 细描边 + 卡片层底色。
+            using(GraphicsPath path = Rounded(new Rectangle(1, 1, Math.Max(2, Width - 3), Math.Max(2, Height - 3)), 8.DpiZoom()))
             {
                 using(var brush = new SolidBrush(FluentTheme.Surface)) e.Graphics.FillPath(brush, path);
                 using(var pen = new Pen(FluentTheme.Border)) e.Graphics.DrawPath(pen, path);
@@ -268,9 +371,11 @@ namespace Rmemu.Controls
         }
     }
 
-    internal sealed class FluentTaskTile : Button
+    internal sealed class FluentTaskTile : Button, FluentMotion.IAnimated
     {
         private bool hovered;
+        private bool hoverTarget;
+        private double hoverAmount;
         private readonly Font titleFont = new Font(FluentTheme.BodyFont.FontFamily, 10.5F, FontStyle.Bold);
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public string Description { get; set; }
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)] public string Glyph { get; set; }
@@ -280,29 +385,87 @@ namespace Rmemu.Controls
             FlatStyle = FlatStyle.Flat;
             Cursor = Cursors.Hand;
         }
-        protected override void OnMouseEnter(EventArgs e) { hovered = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hovered = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseEnter(EventArgs e) { hovered = true; StartHover(true); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hovered = false; StartHover(false); base.OnMouseLeave(e); }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        private void StartHover(bool value)
+        {
+            hoverTarget = value;
+            if(SystemInformation.HighContrast || !Enabled) { hoverAmount = value ? 1 : 0; Invalidate(); return; }
+            FluentMotion.Play(this);
+        }
+        bool FluentMotion.IAnimated.Advance(double seconds)
+        {
+            if(IsDisposed) return false;
+            double next = FluentEase.Approach(hoverAmount, hoverTarget ? 1 : 0, seconds, 0.14);
+            bool keepGoing = next != hoverAmount;
+            hoverAmount = next;
+            Invalidate();
+            return keepGoing;
+        }
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.Clear(Parent?.BackColor ?? FluentTheme.Background);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using(GraphicsPath path = FluentCard.Rounded(new Rectangle(1, 1, Width - 3, Height - 3), 6.DpiZoom()))
+            Rectangle bounds = new Rectangle(1, 1, Width - 3, Height - 3);
+            double h = SystemInformation.HighContrast ? (hovered ? 1 : 0) : hoverAmount;
+            using(GraphicsPath path = FluentCard.Rounded(bounds, 8.DpiZoom()))
             {
-                using(var brush = new SolidBrush(hovered ? FluentTheme.Hover : FluentTheme.Surface)) e.Graphics.FillPath(brush, path);
-                using(var pen = new Pen(Focused ? FluentTheme.Accent : FluentTheme.Border)) e.Graphics.DrawPath(pen, path);
+                using(var brush = new SolidBrush(FluentEase.Mix(FluentTheme.Surface, FluentTheme.ControlFillHover, h))) e.Graphics.FillPath(brush, path);
+                using(var pen = new Pen(FluentEase.Mix(FluentTheme.Border, FluentTheme.BorderStrong, h))) e.Graphics.DrawPath(pen, path);
             }
             bool highlighted = hovered && SystemInformation.HighContrast;
             Color titleColor = highlighted ? SystemColors.HighlightText : FluentTheme.Foreground;
             Color detailColor = highlighted ? SystemColors.HighlightText : FluentTheme.Muted;
             FluentIcons.Draw(e.Graphics, Glyph, new Rectangle(16.DpiZoom(), 0, 28.DpiZoom(), Height), highlighted ? SystemColors.HighlightText : FluentTheme.Accent);
-            int x = 58.DpiZoom(), width = Math.Max(1, Width - 90.DpiZoom());
-            TextRenderer.DrawText(e.Graphics, Text, titleFont, new Rectangle(x, 16.DpiZoom(), width, 25.DpiZoom()), titleColor, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(e.Graphics, Description, Font, new Rectangle(x, 43.DpiZoom(), width, 22.DpiZoom()), detailColor, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
-            FluentIcons.Draw(e.Graphics, "\uE76C", new Rectangle(Width - 32.DpiZoom(), 0, 22.DpiZoom(), Height), detailColor);
+            int x = 56.DpiZoom(), width = Math.Max(1, Width - 84.DpiZoom());
+            TextRenderer.DrawText(e.Graphics, Text, titleFont, new Rectangle(x, 13.DpiZoom(), width, 24.DpiZoom()), titleColor, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(e.Graphics, Description, Font, new Rectangle(x, 38.DpiZoom(), width, 20.DpiZoom()), detailColor, TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            FluentIcons.Draw(e.Graphics, "\uE76C", new Rectangle(Width - 30.DpiZoom(), 0, 20.DpiZoom(), Height), detailColor, FluentIcons.SmallFont);
+            if(Focused && ShowFocusCues) FluentPaint.DrawFocusRing(e.Graphics, bounds, 8.DpiZoom());
         }
         protected override void Dispose(bool disposing) { if(disposing) titleFont.Dispose(); base.Dispose(disposing); }
+    }
+
+    /// <summary>标题栏的应用图标：优先取可执行文件的真实图标，取不到时回退到强调色方块 + R。</summary>
+    internal sealed class FluentBrandMark : Control
+    {
+        private readonly Bitmap icon;
+
+        public FluentBrandMark()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            try
+            {
+                using(Icon applicationIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath))
+                    if(applicationIcon != null) icon = applicationIcon.ToBitmap();
+            }
+            catch(Exception ex) when(ex is ArgumentException || ex is System.Security.SecurityException || ex is System.IO.IOException) { icon = null; }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.Clear(Parent?.BackColor ?? FluentTheme.Background);
+            Rectangle bounds = new Rectangle(0, (Height - Width) / 2, Width, Width);
+            if(icon != null)
+            {
+                e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                e.Graphics.DrawImage(icon, bounds);
+                return;
+            }
+            using(GraphicsPath path = FluentCard.Rounded(bounds, 4.DpiZoom()))
+            using(var brush = new SolidBrush(FluentTheme.Accent)) e.Graphics.FillPath(brush, path);
+            TextRenderer.DrawText(e.Graphics, "R", Font, bounds, FluentTheme.AccentForeground,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if(disposing) icon?.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     internal sealed class MenuIllustration : Control
@@ -326,8 +489,10 @@ namespace Rmemu.Controls
             {
                 int y = top + (14 + i * 29).DpiZoom();
                 if(i == 0)
-                    using(var brush = new SolidBrush(FluentTheme.Hover)) g.FillRectangle(brush, left + 6.DpiZoom(), y - 4.DpiZoom(), width - 12.DpiZoom(), 26.DpiZoom());
-                FluentIcons.Draw(g, i == 0 ? "\uE700" : i == 1 ? "\uE8C8" : "\uE713", new Rectangle(left + 12.DpiZoom(), y, 20.DpiZoom(), 18.DpiZoom()), i == 0 ? FluentTheme.Accent : FluentTheme.Muted);
+                    using(var brush = new SolidBrush(FluentTheme.NavSelected))
+                    using(var row = FluentCard.Rounded(new Rectangle(left + 6.DpiZoom(), y - 4.DpiZoom(), width - 12.DpiZoom(), 26.DpiZoom()), 3.DpiZoom()))
+                        g.FillPath(brush, row);
+                FluentIcons.Draw(g, i == 0 ? "\uE700" : i == 1 ? "\uE8C8" : "\uE713", new Rectangle(left + 12.DpiZoom(), y, 20.DpiZoom(), 18.DpiZoom()), i == 0 ? FluentTheme.Accent : FluentTheme.Muted, FluentIcons.SmallFont);
                 using(var pen = new Pen(i == 0 ? FluentTheme.Accent : FluentTheme.Border, 3.DpiZoom())) g.DrawLine(pen, left + 44.DpiZoom(), y + 9.DpiZoom(), left + (i == 2 ? 105 : 125).DpiZoom(), y + 9.DpiZoom());
             }
         }

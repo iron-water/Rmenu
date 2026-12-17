@@ -1,7 +1,10 @@
+using Rmemu.Controls;
 using Rmemu.Platform;
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Windows.Forms;
 
 namespace Rmemu.Ui
@@ -70,8 +73,13 @@ namespace Rmemu.Ui
         protected override void OnControlAdded(ControlEventArgs e)
         {
             base.OnControlAdded(e);
-            if(e.Control is MyListItem item) item.MouseEnter += OnItemMouseEnter;
-            ResizeItems();
+            if(e.Control is MyListItem item)
+            {
+                item.MouseEnter += OnItemMouseEnter;
+                // 只给新增项算宽度，避免每 Add 一项都全量 O(n) 重排（列表动辄上百行）。
+                if(Owner != null)
+                    item.Width = Math.Max(0, Owner.ClientSize.Width - Owner.Padding.Horizontal - Padding.Horizontal - item.Margin.Horizontal);
+            }
         }
         protected override void OnControlRemoved(ControlEventArgs e)
         {
@@ -109,7 +117,12 @@ namespace Rmemu.Ui
             Controls.Add(item);
         }
         public void AddItems(MyListItem[] items) => Array.ForEach(items, AddItem);
-        public void AddItems(List<MyListItem> items) => items.ForEach(AddItem);
+        public void AddItems(List<MyListItem> items)
+        {
+            SuspendLayout();
+            try { items.ForEach(AddItem); }
+            finally { ResumeLayout(); }
+        }
         public void SetItemIndex(MyListItem item, int newIndex) => Controls.SetChildIndex(item, newIndex);
         public int GetItemIndex(MyListItem item) => Controls.GetChildIndex(item);
         public void InsertItem(MyListItem item, int index)
@@ -149,42 +162,47 @@ namespace Rmemu.Ui
         }
     }
 
+    /// <summary>
+    /// 列表行：整个行只有一个窗口，背景/图标/文本/焦点环全部在 OnPaint 里自绘，
+    /// 仅动作控件（开关/按钮）是子窗口。之前每行 7 个 HWND（文本、图标、分隔线、
+    /// 动作 FlowLayoutPanel、滚动条占位 Panel），加载上百行时窗口句柄与布局风暴是卡顿主因。
+    /// </summary>
     public class MyListItem : Panel
     {
+        private readonly List<Control> actions = new List<Control>();
+        private Rectangle textBounds = Rectangle.Empty;
+        private Rectangle imageBounds = Rectangle.Empty;
+        private bool arranging;
+        private bool actionsStacked;
+        private int unstackedHeight;
+
         public MyListItem()
         {
             SuspendLayout();
             Font = FluentTheme.BodyFont;
-            SetStyle(ControlStyles.Selectable, true);
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable | ControlStyles.ResizeRedraw, true);
             TabStop = true;
             HasImage = true;
-            DoubleBuffered = true;
             Height = 52.DpiZoom();
             Margin = new Padding(0, 0, 0, 1).DpiZoom();
             ForeColor = FluentTheme.Foreground;
             BackColor = FluentTheme.Surface;
-            Controls.AddRange(new Control[] { lblSeparator, flpControls, lblText, picImage });
-            flpControls.MouseClick += (sender, e) => OnMouseClick(e);
-            flpControls.MouseEnter += (sender, e) => OnMouseEnter(e);
-            flpControls.MouseLeave += (sender, e) => OnMouseLeave(e);
-            flpControls.MouseDown += (sender, e) => OnMouseDown(e);
-            flpControls.ControlAdded += (sender, e) => PerformLayout();
-            flpControls.ControlRemoved += (sender, e) => PerformLayout();
-            lblSeparator.SetEnabled(false);
-            lblText.MouseDown += (sender, e) => OnMouseDown(e);
-            lblText.MouseClick += (sender, e) => OnMouseClick(e);
-            lblText.DoubleClick += (sender, e) => OnDoubleClick(e);
-            lblText.MouseEnter += (sender, e) => OnMouseEnter(e);
-            lblText.MouseLeave += (sender, e) => OnMouseLeave(e);
-            AddCtr(pnlScrollbar, 0);
             ResumeLayout();
         }
 
+        private Image image;
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public Image Image
         {
-            get => picImage.Image;
-            set { picImage.Image = value; PerformLayout(); }
+            get => image;
+            set
+            {
+                if(ReferenceEquals(image, value)) return;
+                image = value;
+                PerformLayout();
+                Invalidate();
+            }
         }
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public override string Text
@@ -192,103 +210,56 @@ namespace Rmemu.Ui
             get => base.Text;
             set
             {
-                if(lblText != null) lblText.Text = value;
-                AccessibleName = value;
-                base.Text = value;
+                string text = value ?? string.Empty;
+                if(base.Text == text) return;
+                base.Text = text;
+                AccessibleName = text;
                 PerformLayout();
+                Invalidate();
             }
-        }
-        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-        public new Font Font
-        {
-            get => lblText.Font;
-            set { base.Font = value; lblText.Font = value; PerformLayout(); }
-        }
-        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-        public new Color ForeColor
-        {
-            get => lblText.ForeColor;
-            set { base.ForeColor = value; lblText.ForeColor = value; }
         }
         private bool hasImage;
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public bool HasImage
         {
             get => hasImage;
-            set { hasImage = value; picImage.Visible = value; PerformLayout(); }
+            set { hasImage = value; PerformLayout(); Invalidate(); }
         }
         private bool wrapText;
-        private bool arranging;
-        private bool actionsStacked;
-        private int unstackedHeight;
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public bool WrapText
         {
             get => wrapText;
-            set { wrapText = value; lblText.AutoEllipsis = !value; PerformLayout(); }
+            set { wrapText = value; PerformLayout(); Invalidate(); }
         }
-        private readonly Label lblText = new Label
-        {
-            AutoEllipsis = true,
-            UseMnemonic = false,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Name = "Text"
-        };
-        private readonly PictureBox picImage = new PictureBox
-        {
-            SizeMode = PictureBoxSizeMode.Zoom,
-            Size = new Size(24, 24).DpiZoom(),
-            Enabled = false,
-            Name = "Image"
-        };
-        private readonly FlowLayoutPanel flpControls = new FlowLayoutPanel
-        {
-            FlowDirection = FlowDirection.RightToLeft,
-            WrapContents = false,
-            Name = "Controls",
-            TabStop = false
-        };
-        private readonly Label lblSeparator = new Label
-        {
-            BackColor = FluentTheme.Border,
-            Dock = DockStyle.Bottom,
-            Name = "Separator",
-            Height = 1,
-            Visible = false
-        };
-        private readonly Panel pnlScrollbar = new Panel
-        {
-            Width = 8.DpiZoom(),
-            Height = 1,
-            Enabled = false
-        };
 
         protected override void OnLayout(LayoutEventArgs levent)
         {
-            if(arranging || flpControls == null || lblText == null || picImage == null) return;
+            if(arranging) return;
             arranging = true;
             try
             {
                 int inset = 16.DpiZoom();
                 int gap = 12.DpiZoom();
+                int iconSize = 24.DpiZoom();
                 int actionWidth = 0;
                 int actionHeight = 0;
-                foreach(Control action in flpControls.Controls)
+                foreach(Control action in actions)
                 {
                     if(!action.Visible && Visible) continue;
-                    actionWidth += action.Width + action.Margin.Horizontal;
+                    actionWidth += action.Width + action.Margin.Right;
                     actionHeight = Math.Max(actionHeight, action.Height);
                 }
-                bool showImage = HasImage && Image != null;
+                bool showImage = HasImage && image != null;
                 int contentLeft = inset + Padding.Left;
-                int textLeft = showImage ? contentLeft + picImage.Width + gap : contentLeft;
+                int textLeft = showImage ? contentLeft + iconSize + gap : contentLeft;
                 bool stacked = actionWidth > 0 && ClientSize.Width - actionWidth - textLeft - gap < 180.DpiZoom();
                 int textWidth = Math.Max(1, ClientSize.Width - textLeft - Padding.Right - (stacked ? inset : actionWidth + gap));
                 int textHeight = WrapText
                     ? TextRenderer.MeasureText(Text, Font, new Size(textWidth, int.MaxValue),
                         TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.TextBoxControl).Height
                     : Font.Height;
-                int contentHeight = Math.Max(showImage ? picImage.Height : 0, textHeight);
+                int contentHeight = Math.Max(showImage ? iconSize : 0, textHeight);
                 if(!stacked) contentHeight = Math.Max(contentHeight, actionHeight);
                 int requiredHeight = Math.Max(52.DpiZoom(), contentHeight + 24.DpiZoom()
                     + (stacked ? actionHeight + gap : 0));
@@ -297,16 +268,18 @@ namespace Rmemu.Ui
                 else if(actionsStacked) Height = unstackedHeight;
                 actionsStacked = stacked;
                 int mainHeight = stacked ? Height - actionHeight - gap : Height;
-                picImage.Visible = showImage;
-                picImage.Location = new Point(contentLeft, Math.Max(0, (mainHeight - picImage.Height) / 2));
-                lblText.SetBounds(textLeft, 8.DpiZoom(), textWidth, Math.Max(1, mainHeight - 16.DpiZoom()));
-                flpControls.SetBounds(Math.Max(0, ClientSize.Width - actionWidth), stacked ? mainHeight : 0,
-                    actionWidth, stacked ? actionHeight : Height);
-                foreach(Control action in flpControls.Controls)
+                imageBounds = showImage
+                    ? new Rectangle(contentLeft, Math.Max(0, (mainHeight - iconSize) / 2), iconSize, iconSize)
+                    : Rectangle.Empty;
+                textBounds = new Rectangle(textLeft, 8.DpiZoom(), textWidth, Math.Max(1, mainHeight - 16.DpiZoom()));
+                // 动作控件从右往左排：actions[0] 贴最右（与旧 RightToLeft 流一致）。
+                int cursor = ClientSize.Width;
+                foreach(Control action in actions)
                 {
-                    int top = Math.Max(0, (flpControls.Height - action.Height) / 2);
-                    Padding margin = new Padding(0, top, action.Margin.Right, 0);
-                    if(action.Margin != margin) action.Margin = margin;
+                    if(!action.Visible && Visible) continue;
+                    cursor -= action.Width + action.Margin.Right;
+                    int top = stacked ? mainHeight + (actionHeight - action.Height) / 2 : (Height - action.Height) / 2;
+                    action.Location = new Point(Math.Max(0, cursor), Math.Max(0, top));
                 }
                 base.OnLayout(levent);
             }
@@ -315,7 +288,13 @@ namespace Rmemu.Ui
         protected override void OnFontChanged(EventArgs e)
         {
             base.OnFontChanged(e);
-            if(lblText != null) { lblText.Font = base.Font; PerformLayout(); }
+            PerformLayout();
+            Invalidate();
+        }
+        protected override void OnForeColorChanged(EventArgs e)
+        {
+            base.OnForeColorChanged(e);
+            Invalidate();
         }
         protected override void OnMouseDown(MouseEventArgs e)
         {
@@ -343,35 +322,63 @@ namespace Rmemu.Ui
         internal void ApplyTheme()
         {
             bool selected = (Parent as MyList)?.HoveredItem == this;
-            BackColor = selected ? FluentTheme.Hover : FluentTheme.Surface;
-            ForeColor = !Enabled ? FluentTheme.Muted : selected && SystemInformation.HighContrast ? SystemColors.HighlightText : FluentTheme.Foreground;
-            lblText.BackColor = BackColor;
-            picImage.BackColor = BackColor;
-            flpControls.BackColor = BackColor;
-            pnlScrollbar.BackColor = BackColor;
-            lblSeparator.BackColor = FluentTheme.Border;
-            foreach(Control action in flpControls.Controls) action.BackColor = BackColor;
+            bool hc = SystemInformation.HighContrast;
+            BackColor = selected && hc ? SystemColors.Highlight : selected ? FluentTheme.Hover : FluentTheme.Surface;
+            ForeColor = !Enabled ? FluentTheme.Muted
+                : selected && hc ? SystemColors.HighlightText : FluentTheme.Foreground;
+            foreach(Control action in actions) action.BackColor = BackColor;
             Invalidate();
         }
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            Rectangle bounds = new Rectangle(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
-            using(Pen pen = new Pen(FluentTheme.Border))
-                e.Graphics.DrawLine(pen, 16.DpiZoom(), bounds.Bottom, bounds.Right - 16.DpiZoom(), bounds.Bottom);
+            if(Width <= 0 || Height <= 0) return;
+            Graphics g = e.Graphics;
+            bool hovered = (Parent as MyList)?.HoveredItem == this;
+            bool hc = SystemInformation.HighContrast;
+            int inset = 16.DpiZoom();
+            using(Pen divider = new Pen(FluentTheme.Border))
+                g.DrawLine(divider, inset, Height - 1, Math.Max(inset, Width - inset), Height - 1);
+            // WinUI 风格：悬停时在行首出现强调色小药丸，代替整行变色之外的额外噪音。
+            if(hovered && !hc)
+            {
+                int pillHeight = 16.DpiZoom();
+                Rectangle pill = new Rectangle(6.DpiZoom(), Math.Max(0, (Height - pillHeight) / 2), 3.DpiZoom(), pillHeight);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using(GraphicsPath path = FluentCard.Rounded(pill, 2.DpiZoom()))
+                using(Brush brush = new SolidBrush(FluentTheme.Accent)) g.FillPath(brush, path);
+                g.SmoothingMode = SmoothingMode.Default;
+            }
+            if(image != null && !imageBounds.IsEmpty)
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.DrawImage(image, imageBounds);
+            }
+            if(!string.IsNullOrEmpty(Text) && !textBounds.IsEmpty)
+            {
+                TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter | TextFormatFlags.Left;
+                flags |= WrapText ? TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl
+                    : TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+                TextRenderer.DrawText(g, Text, Font, textBounds, ForeColor, flags);
+            }
             if(Focused && ShowFocusCues)
-                ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(bounds, -3, -3), FluentTheme.Foreground, BackColor);
+                FluentPaint.DrawFocusRing(g, new Rectangle(2.DpiZoom(), 2.DpiZoom(),
+                    Math.Max(1, Width - 4.DpiZoom() - 1), Math.Max(1, Height - 4.DpiZoom() - 1)), 4.DpiZoom());
         }
         public void AddCtr(Control ctr) => AddCtr(ctr, 12.DpiZoom());
         public void AddCtr(Control ctr, int space)
         {
+            if(ctr == null) return;
             ctr.Margin = new Padding(0, 0, space, 0);
             ctr.MouseEnter += OnActionMouseEnter;
             ctr.MouseDown += OnActionMouseDown;
             ctr.MouseLeave += OnActionMouseLeave;
             ctr.SizeChanged += OnActionSizeChanged;
             ctr.VisibleChanged += OnActionSizeChanged;
-            flpControls.Controls.Add(ctr);
+            actions.Add(ctr);
+            ctr.BackColor = BackColor;
+            Controls.Add(ctr);
             if(string.IsNullOrEmpty(ctr.AccessibleName) && ctr is MyCheckBox) ctr.AccessibleName = Text;
             PerformLayout();
         }
@@ -382,14 +389,16 @@ namespace Rmemu.Ui
         public void AddCtrs(Control[] ctrs) => Array.ForEach(ctrs, AddCtr);
         public void RemoveCtrAt(int index)
         {
-            if(index < 0 || index + 1 >= flpControls.Controls.Count) return;
-            Control control = flpControls.Controls[index + 1];
+            if(index < 0 || index >= actions.Count) return;
+            Control control = actions[index];
             control.MouseEnter -= OnActionMouseEnter;
             control.MouseDown -= OnActionMouseDown;
             control.MouseLeave -= OnActionMouseLeave;
             control.SizeChanged -= OnActionSizeChanged;
             control.VisibleChanged -= OnActionSizeChanged;
-            flpControls.Controls.Remove(control);
+            actions.RemoveAt(index);
+            Controls.Remove(control);
+            PerformLayout();
         }
         protected override void Dispose(bool disposing)
         {
@@ -401,7 +410,16 @@ namespace Rmemu.Ui
             }
             base.Dispose(disposing);
         }
-        public int GetCtrIndex(Control ctr) => flpControls.Controls.GetChildIndex(ctr, true) - 1;
-        public void SetCtrIndex(Control ctr, int newIndex) => flpControls.Controls.SetChildIndex(ctr, newIndex + 1);
+        public int GetCtrIndex(Control ctr) => actions.IndexOf(ctr);
+        public void SetCtrIndex(Control ctr, int newIndex)
+        {
+            int current = actions.IndexOf(ctr);
+            if(current < 0) return;
+            newIndex = Math.Max(0, Math.Min(actions.Count - 1, newIndex));
+            if(current == newIndex) return;
+            actions.RemoveAt(current);
+            actions.Insert(newIndex, ctr);
+            PerformLayout();
+        }
     }
 }

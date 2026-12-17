@@ -19,24 +19,75 @@ namespace Rmemu.Ui
         private static readonly FluentTheme instance = new FluentTheme();
         private static readonly ConditionalWeakTable<Control, Binding> bindings = new ConditionalWeakTable<Control, Binding>();
         private static readonly List<WeakReference<Control>> roots = new List<WeakReference<Control>>();
-        private static readonly Font uiFont = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Regular, GraphicsUnit.Point);
+        private static readonly Font uiFont = CreateUiFont();
+        private static readonly Font captionFont = new Font(uiFont.FontFamily, 9F, FontStyle.Regular, GraphicsUnit.Point);
         private static readonly ToolStripRenderer menuRenderer = new FluentMenuRenderer();
         private static bool initialized;
-        private static int refreshPending;
         private static string mode = "System";
         private static string ConfigPath => Path.Combine(AppConfig.ConfigDir, "Theme.ini");
 
         public static string Mode => mode;
         public static bool IsDark { get; private set; }
         public static Font BodyFont => uiFont;
+        public static Font CaptionFont => captionFont;
         public static Color Background { get; private set; } = Color.FromArgb(243, 243, 243);
-        public static Color Surface { get; private set; } = Color.FromArgb(255, 255, 255);
-        public static Color Foreground { get; private set; } = Color.FromArgb(32, 32, 32);
-        public static Color Muted { get; private set; } = Color.FromArgb(96, 96, 96);
-        public static Color Accent { get; private set; } = Color.FromArgb(0, 103, 192);
-        public static Color Border { get; private set; } = Color.FromArgb(229, 229, 229);
-        public static Color Hover { get; private set; } = Color.FromArgb(246, 246, 246);
+        public static Color Surface { get; private set; } = Color.White;
+        public static Color Foreground { get; private set; } = Color.FromArgb(26, 26, 26);
+        public static Color Muted { get; private set; } = Color.FromArgb(93, 93, 93);
+        public static Color Accent { get; private set; } = Color.FromArgb(0, 95, 184);
+        public static Color AccentHover { get; private set; } = Color.FromArgb(25, 111, 194);
+        public static Color AccentPressed { get; private set; } = Color.FromArgb(0, 84, 162);
+        public static Color AccentForeground { get; private set; } = Color.White;
+        public static Color Border { get; private set; } = Color.FromArgb(228, 228, 228);
+        public static Color BorderStrong { get; private set; } = Color.FromArgb(200, 200, 200);
+        public static Color Hover { get; private set; } = Color.FromArgb(247, 247, 247);
+        public static Color Subtle { get; private set; } = Color.FromArgb(236, 236, 236);
+        public static Color SubtlePressed { get; private set; } = Color.FromArgb(227, 227, 227);
+        public static Color ControlFill { get; private set; } = Color.FromArgb(251, 251, 251);
+        public static Color ControlFillHover { get; private set; } = Color.FromArgb(245, 245, 245);
+        public static Color ControlFillPressed { get; private set; } = Color.FromArgb(239, 239, 239);
+        public static Color NavSelected { get; private set; } = Color.FromArgb(232, 232, 232);
+        public static Color Danger { get; private set; } = Color.FromArgb(196, 43, 28);
         public static event EventHandler Changed;
+
+        /// <summary>WinUI 3 字体：优先 Segoe UI Variable Text（Win11），否则回落 Segoe UI / 微软雅黑 UI。</summary>
+        private static Font CreateUiFont()
+        {
+            foreach(string family in new[] { "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI" })
+            {
+                try
+                {
+                    using(Font probe = new Font(family, 10.5F))
+                        if(probe.Name.Equals(family, StringComparison.OrdinalIgnoreCase))
+                            return new Font(family, 10.5F, FontStyle.Regular, GraphicsUnit.Point);
+                }
+                catch(ArgumentException) { }
+            }
+            return new Font("Microsoft YaHei UI", 9.5F, FontStyle.Regular, GraphicsUnit.Point);
+        }
+
+        internal static Color Blend(Color from, Color to, double amount)
+        {
+            return Color.FromArgb(from.A,
+                (int)Math.Round(from.R * (1 - amount) + to.R * amount),
+                (int)Math.Round(from.G * (1 - amount) + to.G * amount),
+                (int)Math.Round(from.B * (1 - amount) + to.B * amount));
+        }
+
+        /// <summary>读取系统强调色（DWM AccentColor，0xAABBGGRR）；失败时用 Windows 默认蓝。</summary>
+        private static Color ReadSystemAccent()
+        {
+            try
+            {
+                using(RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\DWM"))
+                {
+                    if(key?.GetValue("AccentColor") is int value && value != 0)
+                        return Color.FromArgb(value & 0xFF, (value >> 8) & 0xFF, (value >> 16) & 0xFF);
+                }
+            }
+            catch(Exception ex) when(ex is System.Security.SecurityException || ex is UnauthorizedAccessException || ex is IOException) { }
+            return Color.FromArgb(0, 120, 212);
+        }
 
         public static FluentTheme Initialize()
         {
@@ -44,9 +95,9 @@ namespace Rmemu.Ui
             string savedMode = new IniReader(ConfigPath).GetValue("Appearance", "Mode");
             mode = NormalizeMode(savedMode);
             initialized = true;
+            uiContext = SynchronizationContext.Current;
             UpdatePalette();
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
-            Application.Idle += OnApplicationIdle;
             Application.ApplicationExit += OnApplicationExit;
             return instance;
         }
@@ -84,34 +135,55 @@ namespace Rmemu.Ui
                 Foreground = SystemColors.WindowText;
                 Muted = SystemColors.GrayText;
                 Accent = SystemColors.Highlight;
+                AccentHover = SystemColors.Highlight;
+                AccentPressed = SystemColors.Highlight;
+                AccentForeground = SystemColors.HighlightText;
                 Border = SystemColors.WindowText;
+                BorderStrong = SystemColors.WindowText;
                 Hover = SystemColors.Highlight;
+                Subtle = SystemColors.Control;
+                SubtlePressed = SystemColors.ControlDark;
+                ControlFill = SystemColors.Control;
+                ControlFillHover = SystemColors.Highlight;
+                ControlFillPressed = SystemColors.ControlDark;
+                NavSelected = SystemColors.Highlight;
+                Danger = SystemColors.Highlight;
                 return;
             }
+            // WinUI 3 深/浅主题令牌：基础底、卡片底、文本三级、描边、控件填充、导航选中。
             Background = IsDark ? Color.FromArgb(32, 32, 32) : Color.FromArgb(243, 243, 243);
             Surface = IsDark ? Color.FromArgb(44, 44, 44) : Color.White;
-            Foreground = IsDark ? Color.FromArgb(245, 245, 245) : Color.FromArgb(32, 32, 32);
-            Muted = IsDark ? Color.FromArgb(190, 190, 190) : Color.FromArgb(96, 96, 96);
-            Accent = IsDark ? Color.FromArgb(96, 205, 255) : Color.FromArgb(0, 103, 192);
-            Border = IsDark ? Color.FromArgb(60, 60, 60) : Color.FromArgb(229, 229, 229);
-            Hover = IsDark ? Color.FromArgb(51, 51, 51) : Color.FromArgb(246, 246, 246);
+            Foreground = IsDark ? Color.White : Color.FromArgb(26, 26, 26);
+            Muted = IsDark ? Color.FromArgb(200, 200, 200) : Color.FromArgb(93, 93, 93);
+            Border = IsDark ? Color.FromArgb(51, 51, 51) : Color.FromArgb(228, 228, 228);
+            BorderStrong = IsDark ? Color.FromArgb(71, 71, 71) : Color.FromArgb(200, 200, 200);
+            Hover = IsDark ? Color.FromArgb(46, 46, 46) : Color.FromArgb(247, 247, 247);
+            Subtle = IsDark ? Color.FromArgb(43, 43, 43) : Color.FromArgb(236, 236, 236);
+            SubtlePressed = IsDark ? Color.FromArgb(38, 38, 38) : Color.FromArgb(227, 227, 227);
+            ControlFill = IsDark ? Color.FromArgb(45, 45, 45) : Color.FromArgb(251, 251, 251);
+            ControlFillHover = IsDark ? Color.FromArgb(52, 52, 52) : Color.FromArgb(245, 245, 245);
+            ControlFillPressed = IsDark ? Color.FromArgb(41, 41, 41) : Color.FromArgb(239, 239, 239);
+            NavSelected = IsDark ? Color.FromArgb(45, 45, 45) : Color.FromArgb(232, 232, 232);
+            Danger = Color.FromArgb(196, 43, 28);
+            Color baseAccent = ReadSystemAccent();
+            Accent = IsDark ? Blend(baseAccent, Color.White, 0.42) : Blend(baseAccent, Color.Black, 0.16);
+            AccentHover = Blend(Accent, IsDark ? Color.White : Color.Black, IsDark ? 0.12 : -0.06);
+            AccentPressed = Blend(Accent, Color.Black, 0.14);
+            AccentForeground = IsDark ? Color.Black : Color.White;
         }
 
         // SystemEvents may run on a worker thread. Palette and control updates remain on the UI thread.
+        private static SynchronizationContext uiContext;
         private static void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
-            => Interlocked.Exchange(ref refreshPending, 1);
-
-        private static void OnApplicationIdle(object sender, EventArgs e)
         {
-            if(Interlocked.Exchange(ref refreshPending, 0) != 0) RefreshTheme();
-            foreach(Form form in Application.OpenForms)
-                if(!bindings.TryGetValue(form, out _)) Apply(form);
+            // 切主题/强调色时从后台线程回调；回到 UI 线程刷一次即可。
+            SynchronizationContext context = uiContext;
+            if(context != null) context.Post(_ => RefreshTheme(), null);
         }
 
         private static void OnApplicationExit(object sender, EventArgs e)
         {
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
-            Application.Idle -= OnApplicationIdle;
             Application.ApplicationExit -= OnApplicationExit;
             roots.Clear();
             Changed = null;
@@ -146,6 +218,9 @@ namespace Rmemu.Ui
         {
             public bool IsRoot;
             public bool FontApplied;
+            public bool MenuHooked;
+            public IntPtr NativeHandle;
+            public bool NativeDark;
         }
 
         private static Binding Bind(Control control)
@@ -174,14 +249,31 @@ namespace Rmemu.Ui
         }
         private static void OnContextMenuChanged(object sender, EventArgs e)
         {
-            if(((Control)sender).ContextMenuStrip is ContextMenuStrip menu) ApplyTree(menu);
+            if(((Control)sender).ContextMenuStrip is ContextMenuStrip menu) HookMenu(menu);
         }
         private static void OnHandleCreated(object sender, EventArgs e)
         {
             Control control = (Control)sender;
-            ApplyNativeTheme(control);
+            Binding binding = Bind(control);
+            // 顶层窗体自己就是主题根：登记后主题切换才能覆盖到对话框等后来创建的窗体。
+            if(control is Form && !binding.IsRoot)
+            {
+                binding.IsRoot = true;
+                roots.Add(new WeakReference<Control>(control));
+            }
+            ApplyNativeTheme(control, binding);
             // Constructors may set colors after ControlAdded has run.
             ApplyTree(control);
+        }
+
+        /// <summary>右键菜单常在构造时批量创建；改成首次弹出才刷主题，避免加载时递归整菜单树。</summary>
+        private static void HookMenu(ContextMenuStrip menu)
+        {
+            if(menu == null) return;
+            Binding binding = Bind(menu);
+            if(binding.MenuHooked) return;
+            binding.MenuHooked = true;
+            menu.Opening += (s, e) => ApplyMenu(menu);
         }
         private static void OnControlDisposed(object sender, EventArgs e)
         {
@@ -241,7 +333,7 @@ namespace Rmemu.Ui
                 combo.DrawItem += DrawComboItem;
             }
             if(control is ToolStrip strip) ApplyMenu(strip);
-            if(control.ContextMenuStrip != null) ApplyTree(control.ContextMenuStrip);
+            if(control.ContextMenuStrip != null) HookMenu(control.ContextMenuStrip);
             foreach(Control child in control.Controls) ApplyTree(child);
             if(control is MySideBar sideBar) sideBar.ApplyTheme();
             if(control is MyCheckBox checkBox) checkBox.ApplyTheme();
@@ -249,7 +341,7 @@ namespace Rmemu.Ui
             if(control is MyToolBarButton toolbarButton) toolbarButton.ApplyTheme();
             if(control is MyListItem item) item.ApplyTheme();
             if(control is MyStatusBar) control.ForeColor = Muted;
-            ApplyNativeTheme(control);
+            ApplyNativeTheme(control, binding);
             control.Invalidate();
         }
 
@@ -290,9 +382,13 @@ namespace Rmemu.Ui
         private static void OnDropDownOpening(object sender, EventArgs e)
             => ApplyTree(((ToolStripDropDownItem)sender).DropDown);
 
-        private static void ApplyNativeTheme(Control control)
+        private static void ApplyNativeTheme(Control control, Binding binding)
         {
             if(!control.IsHandleCreated) return;
+            // 同一个句柄同一主题只调一次 P/Invoke；滚动列表里每一行都是窗口，这里不能每次都调。
+            if(binding.NativeHandle == control.Handle && binding.NativeDark == IsDark && !(control is Form)) return;
+            binding.NativeHandle = control.Handle;
+            binding.NativeDark = IsDark;
             if(control is Form)
             {
                 int dark = IsDark ? 1 : 0;

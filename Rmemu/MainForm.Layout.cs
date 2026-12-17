@@ -27,9 +27,9 @@ namespace Rmemu
         private bool syncingGuardOptions;
         private readonly List<Tuple<int, int, FluentButton>> navigationButtons = new List<Tuple<int, int, FluentButton>>();
         private readonly List<Tuple<int, int, string>> sceneRoutes = new List<Tuple<int, int, string>>();
-        private readonly Font pageFont = new Font(FluentTheme.BodyFont.FontFamily, 22F, FontStyle.Bold);
-        private readonly Font sectionFont = new Font(FluentTheme.BodyFont.FontFamily, 14F, FontStyle.Bold);
-        private readonly Font heroFont = new Font(FluentTheme.BodyFont.FontFamily, 19F, FontStyle.Bold);
+        private readonly Font pageFont = new Font(FluentTheme.BodyFont.FontFamily, 20F, FontStyle.Bold);
+        private readonly Font sectionFont = new Font(FluentTheme.BodyFont.FontFamily, 12F, FontStyle.Bold);
+        private readonly Font heroFont = new Font(FluentTheme.BodyFont.FontFamily, 15F, FontStyle.Bold);
         private bool populatingScenes;
 
         private void InitializeWorkspace()
@@ -52,7 +52,7 @@ namespace Rmemu
             var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = Padding.Empty, Padding = Padding.Empty };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 208.DpiZoom()));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 38.DpiZoom()));
+            grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 48.DpiZoom()));
             grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             workspace.Controls.Add(grid);
             Panel caption = BuildCaption();
@@ -140,15 +140,15 @@ namespace Rmemu
 
         private Panel BuildCaption()
         {
-            var panel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, Name = "WindowCaption", Padding = new Padding(12, 0, 0, 0).DpiZoom() };
-            var icon = new Label { Text = "\uE700", Font = FluentIcons.Font, Width = 24.DpiZoom(), Dock = DockStyle.Left, TextAlign = ContentAlignment.MiddleCenter, Name = "BrandIcon" };
-            var name = new Label { Text = "Rmemu", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+            var panel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, Name = "WindowCaption", Padding = new Padding(16, 0, 0, 0).DpiZoom() };
+            var icon = new FluentBrandMark { Width = 16.DpiZoom(), Height = 16.DpiZoom(), Dock = DockStyle.Left, Name = "BrandIcon" };
+            var name = new Label { Text = "Rmemu", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(10, 0, 0, 0).DpiZoom(), Font = FluentTheme.BodyFont, Name = "BrandTitle" };
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 138.DpiZoom(), WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty };
-            FluentButton minimize = MakeButton("", () => WindowState = FormWindowState.Minimized, 46, "\uE921", true);
-            maximizeButton = MakeButton("", ToggleMaximize, 46, "\uE922", true);
-            FluentButton close = MakeButton("", Close, 46, "\uE8BB", true);
-            minimize.AccessibleName = AppString.W("Minimize"); maximizeButton.AccessibleName = AppString.W("MaximizeRestore"); close.AccessibleName = AppString.W("CloseWindow");
-            foreach(FluentButton button in new[] { minimize, maximizeButton, close }) { button.Height = 36.DpiZoom(); button.Margin = Padding.Empty; button.TabStop = false; buttons.Controls.Add(button); }
+            FluentButton minimize = MakeCaptionButton(() => WindowState = FormWindowState.Minimized, "\uE921", AppString.W("Minimize"));
+            maximizeButton = MakeCaptionButton(ToggleMaximize, "\uE922", AppString.W("MaximizeRestore"));
+            FluentButton close = MakeCaptionButton(Close, "\uE8BB", AppString.W("CloseWindow"));
+            close.DangerHover = true;
+            foreach(FluentButton button in new[] { minimize, maximizeButton, close }) { button.AutoFit = false; button.Margin = Padding.Empty; button.TabStop = false; buttons.Controls.Add(button); }
             panel.Controls.Add(name); panel.Controls.Add(icon); panel.Controls.Add(buttons);
             MouseEventHandler drag = (s, e) => { if(e.Button == MouseButtons.Left && e.Clicks == 1) { ReleaseCapture(); SendMessage(Handle, 0x00A1, new IntPtr(2), IntPtr.Zero); } };
             panel.MouseDown += drag; name.MouseDown += drag; icon.MouseDown += drag;
@@ -156,12 +156,24 @@ namespace Rmemu
             return panel;
         }
 
+        private static FluentButton MakeCaptionButton(Action action, string glyph, string accessibleName)
+        {
+            var button = new FluentButton
+            {
+                Text = "", Width = 46.DpiZoom(), Height = 32.DpiZoom(), Margin = Padding.Empty,
+                Glyph = glyph, Quiet = true, GlyphFont = FluentIcons.SmallFont,
+                AutoFit = false, AccessibleName = accessibleName, Font = FluentTheme.BodyFont
+            };
+            button.Click += (s, e) => action();
+            return button;
+        }
+
         private Panel BuildNavigation()
         {
             var panel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(12, 18, 12, 14).DpiZoom() };
             var footer = new Panel { Dock = DockStyle.Bottom, Height = 146.DpiZoom(), Padding = new Padding(8, 0, 8, 0).DpiZoom() };
             var appearance = new Label { Text = AppString.W("Appearance"), Dock = DockStyle.Top, Height = 28.DpiZoom() };
-            themePicker = new FluentSelect { Dock = DockStyle.Top, Height = 34.DpiZoom(), AccessibleName = AppString.W("AppTheme") };
+            themePicker = new FluentSelect { Dock = DockStyle.Top, Height = 32.DpiZoom(), AccessibleName = AppString.W("AppTheme") };
             themePicker.Items.AddRange(new object[] { AppString.W("ThemeSystem"), AppString.W("ThemeLight"), AppString.W("ThemeDark") });
             themePicker.SelectedIndex = FluentTheme.Mode == "Dark" ? 2 : FluentTheme.Mode == "Light" ? 1 : 0;
             themePicker.SelectedIndexChanged += (s, e) =>
@@ -172,7 +184,7 @@ namespace Rmemu
             permissionLabel = new Label { Text = IsAdministrator() ? AppString.W("AdminMode") : AppString.W("StandardMode"), Dock = DockStyle.Bottom, Height = 58.DpiZoom(), AutoEllipsis = true };
             footer.Controls.Add(themePicker); footer.Controls.Add(appearance); footer.Controls.Add(permissionLabel);
             navigation = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = Padding.Empty, Margin = Padding.Empty, Name = "Navigation", AccessibleName = AppString.W("MainNavigation") };
-            navigation.Controls.Add(new Label { Text = AppString.W("Workspace"), Height = 30.DpiZoom(), Width = 170.DpiZoom(), Padding = new Padding(10, 0, 0, 0).DpiZoom() });
+            navigation.Controls.Add(new Label { Text = AppString.W("Workspace"), Font = FluentTheme.CaptionFont, ForeColor = FluentTheme.Muted, Height = 26.DpiZoom(), Width = 170.DpiZoom(), Padding = new Padding(10, 0, 0, 0).DpiZoom() });
             AddNavigationButton(AppString.W("Overview"), -1, 0, "\uE80F");
             AddNavigationButton(AppString.W("MenuManagement"), 0, 0, "\uE700");
             AddNavigationButton(AppString.W("ModernExtensions"), -2, 0, "\uE71D");
@@ -202,7 +214,7 @@ namespace Rmemu
 
         private FluentButton MakeButton(string text, Action action, int width = 100, string glyph = null, bool quiet = false)
         {
-            var button = new FluentButton { Font = FluentTheme.BodyFont, Text = text, Width = width.DpiZoom(), Height = 34.DpiZoom(), Margin = new Padding(0, 0, 8, 0).DpiZoom(), Glyph = glyph, Quiet = quiet, AccessibleName = text };
+            var button = new FluentButton { Font = FluentTheme.BodyFont, Text = text, Width = width.DpiZoom(), Height = 32.DpiZoom(), Margin = new Padding(0, 0, 8, 0).DpiZoom(), Glyph = glyph, Quiet = quiet, AccessibleName = text };
             button.Width = button.FitWidth(button.Width);
             button.Click += (s, e) => action();
             return button;
@@ -210,7 +222,7 @@ namespace Rmemu
 
         private Panel BuildCommandBar()
         {
-            var panel = new Panel { Dock = DockStyle.Top, Height = 52.DpiZoom(), Name = "ContextCommands" };
+            var panel = new Panel { Dock = DockStyle.Top, Height = 48.DpiZoom(), Name = "ContextCommands" };
             scenePicker = new FluentSelect { AccessibleName = AppString.W("ChooseLocation") };
             scenePicker.SelectedIndexChanged += (s, e) =>
             {
@@ -233,12 +245,12 @@ namespace Rmemu
         private void LayoutCommands()
         {
             if(commandBar == null) return;
-            int gap = 8.DpiZoom(), height = 34.DpiZoom(), width = commandBar.ClientSize.Width;
+            int gap = 8.DpiZoom(), height = 32.DpiZoom(), width = commandBar.ClientSize.Width;
             int right = width;
             bool twoRows = width < 640.DpiZoom() && scenePicker.Visible && searchSurface.Visible;
-            int desiredHeight = (twoRows ? 94 : 52).DpiZoom();
+            int desiredHeight = (twoRows ? 90 : 48).DpiZoom();
             if(commandBar.Height != desiredHeight) commandBar.Height = desiredHeight;
-            int actionTop = (twoRows ? 44 : 2).DpiZoom();
+            int actionTop = (twoRows ? 42 : 2).DpiZoom();
             foreach(Control control in new Control[] { moreButton, refreshButton, undoButton, addButton, stateFilter })
             {
                 if(!control.Visible) continue;
@@ -271,10 +283,10 @@ namespace Rmemu
         private FlowLayoutPanel BuildStartPage()
         {
             var page = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Padding = Padding.Empty, Name = "Overview" };
-            var hero = new FluentCard { Height = 168.DpiZoom(), Margin = new Padding(0, 0, 0, 22).DpiZoom(), Padding = new Padding(24, 18, 24, 18).DpiZoom() };
+            var hero = new FluentCard { Height = 156.DpiZoom(), Margin = new Padding(0, 0, 0, 22).DpiZoom(), Padding = new Padding(24, 18, 24, 18).DpiZoom() };
             var art = new MenuIllustration { Dock = DockStyle.Right, Width = 206.DpiZoom() };
-            var title = new Label { Text = AppString.W("HeroTitle"), Font = heroFont, Dock = DockStyle.Top, Height = 39.DpiZoom() };
-            var description = new Label { Text = AppString.W("HeroText"), Dock = DockStyle.Fill };
+            var title = new Label { Text = AppString.W("HeroTitle"), Font = heroFont, Dock = DockStyle.Top, Height = 36.DpiZoom() };
+            var description = new Label { Text = AppString.W("HeroText"), ForeColor = FluentTheme.Muted, Dock = DockStyle.Fill };
             var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36.DpiZoom(), WrapContents = false };
             var choose = MakeButton(AppString.W("HeroLocate"), SelectAnalysisFile, 150, "\uE721"); choose.Primary = true;
             actions.Controls.Add(choose);
@@ -305,7 +317,7 @@ namespace Rmemu
         /// <summary>首页的「守护」状态卡：一眼看到右键菜单有没被改，并直接进守护页。</summary>
         private Control BuildGuardCard()
         {
-            var card = new FluentCard { Height = 104.DpiZoom(), Padding = new Padding(18, 12, 16, 12).DpiZoom(), Margin = new Padding(0, 0, 0, 16).DpiZoom(), Name = "GuardCard" };
+            var card = new FluentCard { Height = 92.DpiZoom(), Padding = new Padding(18, 10, 16, 10).DpiZoom(), Margin = new Padding(0, 0, 0, 16).DpiZoom(), Name = "GuardCard" };
             var bottom = new Panel { Dock = DockStyle.Fill };
             guardCardStatus = new Label { Text = AppString.W("GuardCardNoBaseline"), Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
             var open = MakeButton(AppString.W("GuardOpen"), () => Navigate(-4, 0), 96);
