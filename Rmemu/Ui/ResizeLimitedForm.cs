@@ -9,6 +9,20 @@ namespace Rmemu.Ui
     /// <summary>限制水平、竖直方向调整大小的无边框现代对话框</summary>
     public class ResizeLimitedForm : FluentDialog
     {
+        private readonly WindowSizer sizer;
+
+        public ResizeLimitedForm()
+        {
+            sizer = new WindowSizer(this, EdgeAllowed);
+        }
+
+        private bool EdgeAllowed(int hit)
+        {
+            bool horizontal = hit == 10 || hit == 11 || hit == 13 || hit == 14 || hit == 16 || hit == 17;
+            bool vertical = hit == 12 || hit == 13 || hit == 14 || hit == 15 || hit == 16 || hit == 17;
+            return (!horizontal || HorizontalResizable) && (!vertical || VerticalResizable);
+        }
+
         protected override void OnLoad(EventArgs e)
         {
             FluentTheme.Apply(this);
@@ -24,6 +38,8 @@ namespace Rmemu.Ui
 
         protected override void WndProc(ref Message m)
         {
+            if(sizer != null && sizer.PreProcessMessage(ref m)) return;
+            if(sizer != null && m.Msg == WM_NCLBUTTONDOWN && sizer.Begin(m.WParam.ToInt32())) return;
             if(m.Msg == WM_NCHITTEST && WindowState == FormWindowState.Normal)
             {
                 long position = m.LParam.ToInt64();
@@ -47,5 +63,6 @@ namespace Rmemu.Ui
         }
 
         const int WM_NCHITTEST = 0x84;//光标移动或鼠标按下、释放时的消息
+        const int WM_NCLBUTTONDOWN = 0xA1;
     }
 }

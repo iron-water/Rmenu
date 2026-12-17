@@ -398,11 +398,19 @@ namespace Rmemu
             get
             {
                 CreateParams parameters = base.CreateParams;
-                if(FormBorderStyle == FormBorderStyle.None) parameters.Style |= 0x00040000 | 0x00020000 | 0x00010000 | 0x00080000;
+                if(FormBorderStyle == FormBorderStyle.None)
+                {
+                    // 只补系统菜单 / 最小化 / 最大化能力（任务栏右键菜单、Win+上/下、贴靠）。
+                    // ⚠ 千万不要加 WS_THICKFRAME(0x40000)：WinForms 会把无边框 + WS_THICKFRAME 的窗体在显示时自动最大化，
+                    //    而且最大化后 Windows 会给它画出老式原生标题栏（“露馅”的根源）。
+                    //    边缘缩放由 WndProc 的 WM_NCHITTEST 返回 HTLEFT/HTRIGHT/... 完成，不依赖 WS_THICKFRAME。
+                    parameters.Style |= 0x00080000 | 0x00020000 | 0x00010000;
+                }
                 return parameters;
             }
         }
         private bool nativeMaxHover;
+        private WindowSizer resizeSizer;
 
         private Rectangle MaximizeButtonScreenBounds()
         {
@@ -420,13 +428,11 @@ namespace Rmemu
 
         protected override void WndProc(ref Message m)
         {
+            if(resizeSizer != null && resizeSizer.PreProcessMessage(ref m)) return;
             const int hitTest = 0x0084, ncMouseMove = 0x00A0, ncLButtonDown = 0x00A1, ncLButtonDblClk = 0x00A3, ncMouseLeave = 0x02A3;
             const int htMaxButton = 9;
-            if(m.Msg == 0x0083 && m.WParam != IntPtr.Zero && FormBorderStyle == FormBorderStyle.None)
-            {
-                m.Result = IntPtr.Zero;
-                return;
-            }
+            // ⚠ 不要拦截 WM_NCCALCSIZE 返回 0：一旦窗口最大化，Windows 会给（无 caption 的）窗口画出一整条老式原生标题栏。
+            //    无 WS_THICKFRAME 时默认客户区已经等于窗口矩形，不需要这个拦截。
             if(m.Msg == hitTest && FormBorderStyle == FormBorderStyle.None)
             {
                 long lp = m.LParam.ToInt64();
@@ -463,11 +469,21 @@ namespace Rmemu
             {
                 SetMaxButtonHover(false, false);
             }
-            else if(m.Msg == ncLButtonDown && m.WParam.ToInt32() == htMaxButton)
+            else if(m.Msg == ncLButtonDown)
             {
-                SetMaxButtonHover(true, true);
-                ToggleMaximize();
-                return;
+                int hit = m.WParam.ToInt32();
+                if(hit == htMaxButton)
+                {
+                    SetMaxButtonHover(true, true);
+                    ToggleMaximize();
+                    return;
+                }
+                if(hit >= 10 && hit <= 17 && FormBorderStyle == FormBorderStyle.None)
+                {
+                    // 无 WS_THICKFRAME 的窗口 DefWindowProc 不会自己进入缩放循环：由 WindowSizer 接管。
+                    if(resizeSizer == null) resizeSizer = new WindowSizer(this);
+                    if(resizeSizer.Begin(hit)) return;
+                }
             }
             else if(m.Msg == ncLButtonDblClk && m.WParam.ToInt32() == htMaxButton)
             {

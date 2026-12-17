@@ -313,6 +313,12 @@ internal static class Program
         form.GetType().GetMethod("ToggleMaximize", Members)!.Invoke(form, null);
         await Settle();
         Check(form.WindowState == FormWindowState.Normal && form.Size == restored, "custom-caption-restores-window", "The custom caption failed to restore the previous size.");
+        // 无边框窗口不能带 WS_CAPTION/WS_THICKFRAME：WinForms 会把无边框+WS_THICKFRAME 的窗体在显示时自动最大化，
+        // 而最大化后 Windows 会给它画一条老式原生标题栏（旧壳子“露馅”的根源）。边缘缩放走 WindowSizer。
+        long nativeStyle = GetWindowLongPtr(form.Handle, -16).ToInt64();
+        Check((nativeStyle & (0x00C00000L | 0x00040000L)) == 0, "main-window-has-no-native-frame",
+            "Main window must not carry WS_CAPTION/WS_THICKFRAME; style=0x" + (nativeStyle & 0xFFFFFFFFL).ToString("X8"));
+        Check((nativeStyle & 0x01000000L) == 0, "main-window-starts-and-restores-without-being-maximized", "The borderless window must not be auto-maximized.");
         await CheckGuardViewFixture(form);
         Size originalMinimum = form.MinimumSize;
         form.MinimumSize = new Size(Scale(760, form.DeviceDpi), Scale(520, form.DeviceDpi));
@@ -770,6 +776,7 @@ internal static class Program
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowCallback callback, IntPtr parameter);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] private static extern IntPtr GetWindowLongPtr(IntPtr window, int index);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int maximum);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, StringBuilder text, int maximum);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, uint message, IntPtr wparam, IntPtr lparam);
