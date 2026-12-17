@@ -855,7 +855,7 @@ namespace Rmemu.Methods
             RegistryEx.GetRootAndSubRegPath(path, out RegistryKey systemRoot, out string relative);
             using(systemRoot)
             using(RegistryKey root = RegistryKey.OpenBaseKey(GetHive(systemRoot.Name), view))
-            using(RegistryKey key = root.OpenSubKey(relative, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.FullControl))
+            using(RegistryKey key = OpenFullControl(path, root, relative, view))
             {
                 if(key == null) throw new IOException(AppString.W("KeyDeleted", path));
                 var original = key.GetAccessControl(SecuritySections);
@@ -869,6 +869,20 @@ namespace Rmemu.Methods
                 key.SetAccessControl(update);
             }
             if(!EqualSecurity(ReadSecurity(path, view), desired)) throw new IOException(AppString.W("PermissionsVerifyFailed", path));
+        }
+
+        /// <summary>以完全控制权限打开键（读/改 DACL 用）。被拒绝访问时如实抛“无权写入”：
+        /// .NET 的 OpenSubKey(..., FullControl) 对 HKCR 路径会静默返回 null（看起来像键不存在），对 HKCU 路径抛 SecurityException。</summary>
+        private static RegistryKey OpenFullControl(string path, RegistryKey root, string relative, RegistryView view)
+        {
+            RegistryKey key;
+            try { key = root.OpenSubKey(relative, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.FullControl); }
+            catch(Exception ex) when(IsAccessDenied(ex))
+            {
+                throw new UnauthorizedAccessException(AppString.W("WriteAccessDenied", path), ex);
+            }
+            if(key == null && KeyExists(path, view)) throw new UnauthorizedAccessException(AppString.W("WriteAccessDenied", path));
+            return key;
         }
 
         private static RegistryHive GetHive(string root) => root switch
@@ -887,7 +901,7 @@ namespace Rmemu.Methods
                 RegistryEx.GetRootAndSubRegPath(path, out RegistryKey systemRoot, out string relative);
                 using(systemRoot)
                 using(RegistryKey root = RegistryKey.OpenBaseKey(GetHive(systemRoot.Name), view))
-                using(RegistryKey key = root.OpenSubKey(relative, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.FullControl))
+                using(RegistryKey key = OpenFullControl(path, root, relative, view))
                     if(key == null) throw new IOException(AppString.W("KeyDeleted", path));
             }
             foreach(var child in expected.Children)
@@ -1066,7 +1080,21 @@ namespace Rmemu.Methods
             using(RegistryKey root = RegistryKey.OpenBaseKey(hive, view))
             {
                 string subkey = rootOnly ? "" : path.Substring(separator + 1);
-                return create ? root.CreateSubKey(subkey, writable) : root.OpenSubKey(subkey, writable);
+                if(create) return root.CreateSubKey(subkey, writable);
+                RegistryKey key;
+                try { key = root.OpenSubKey(subkey, writable); }
+                catch(Exception ex) when(writable && IsAccessDenied(ex))
+                {
+                    throw new UnauthorizedAccessException(AppString.W("WriteAccessDenied", path), ex);
+                }
+                if(key == null && writable && !rootOnly)
+                {
+                    // .NET 在访问被拒时把 OpenSubKey(writable:true) 报成 null（看起来像键不存在）：
+                    // 只读能打开说明键还在，真正的问题是没权限写 → 如实报“无权写入”，不谎称“已被删除”。
+                    using RegistryKey existing = root.OpenSubKey(subkey, false);
+                    if(existing != null) throw new UnauthorizedAccessException(AppString.W("WriteAccessDenied", path));
+                }
+                return key;
             }
         }
     }

@@ -70,6 +70,7 @@ namespace Rmemu.Methods
         }
 
         /// <summary>某个菜单路径是否落在已锁定的菜单根里（HKCR / HKCU\.Classes / 测试夹子路径都可以）。</summary>
+        /// <remarks>先看锁记录；记录文件丢失时直接读注册表 ACL 兜底（ACL 才是真正的事实源）。</remarks>
         internal static bool IsLocked(string menuPath)
         {
             if(!TryMapClassesSubPath(menuPath, out string sub)) return false;
@@ -80,8 +81,27 @@ namespace Rmemu.Methods
                     if(!TryMapClassesSubPath(record.Path, out string rootSub)) continue;
                     if(IsSubPathOrSelf(sub, rootSub)) return true;
                 }
-                return false;
             }
+            string root = RootOf(menuPath);
+            if(root == null || !TryMapClassesSubPath(root, out string fallbackSub)) return false;
+            return HasContainerLock(StoreRoot + "\\" + fallbackSub);
+        }
+
+        /// <summary>菜单根容器键上是否真的有 Rmemu 的拒绝 ACE（直接读注册表 ACL，不看锁记录文件）。</summary>
+        internal static bool HasContainerLock(string storePath)
+        {
+            try
+            {
+                using(RegistryKey key = RegistryEx.GetRegistryKey(storePath))
+                {
+                    if(key == null) return false;
+                    RegistrySecurity security = key.GetAccessControl(AccessControlSections.Access);
+                    foreach(AuthorizationRule rule in security.GetAccessRules(true, false, typeof(SecurityIdentifier)))
+                        if(rule is RegistryAccessRule access && IsOwnDenyRule(access)) return true;
+                    return false;
+                }
+            }
+            catch(Exception ex) when(IsRegistryFailure(ex)) { return false; }
         }
 
         /// <summary>找出 menuPath 所属的菜单根（如 HKEY_CLASSES_ROOT\*\shell）；不属于受保护的 16 个菜单根时返回 null。
@@ -227,29 +247,64 @@ namespace Rmemu.Methods
             lock(Gate) { cache = null; cacheStamp = default(DateTime); lifts.Clear(); }
         }
 
+        /// <summary>
+        /// 以注册表里真实的 ACL 为准修复锁记录（自愈），永不抛异常：
+        /// · 菜单根上还有我们的拒绝 ACE 但锁记录丢了（重装清空了配置目录、锁文件被删……）→ 补回“全局保护”记录；
+        /// · 记录说锁着但拒绝 ACE 被抹掉了（例如被管理员手动解锁）→ 按记录重新上锁。
+        /// 返回修复后生效的全局锁定根数。
+        /// </summary>
+        internal static int ReconcileFromRegistry()
+        {
+            try
+            {
+                lock(Gate)
+                {
+                    List<GuardLockRecord> records = Load().ToList();
+                    bool changed = false;
+                    foreach(string root in ContextGuard.RegistryRoots)
+                    {
+                        if(!TryMapClassesSubPath(root, out string rootSub)) continue;
+                        string storePath = StoreRoot + "\\" + rootSub;
+                        bool hasLock = HasContainerLock(storePath);
+                        bool hasRecord = records.Any(r => PathEquals(r.Path, root));
+                        if(hasLock && !hasRecord)
+                        {
+                            records.Add(new GuardLockRecord { Path = root, StorePath = storePath, Name = RegistryEx.GetKeyName(root), CreatedUtc = DateTimeOffset.Now });
+                            changed = true;
+                        }
+                        else if(!hasLock && hasRecord)
+                        {
+                            try { ApplyToSubtree(storePath, true); } catch(Exception ex) when(IsRegistryFailure(ex)) { }
+                        }
+                    }
+                    if(changed) Save(records);
+                    return records.Count(r => string.IsNullOrEmpty(r.AppName));
+                }
+            }
+            catch(Exception) { return 0; }
+        }
+
         // ------------------------------------------------------------------ Rmemu 自己的写入放行
 
         /// <summary>
         /// Rmemu 自己改写菜单期间临时放行被锁的菜单根，Dispose 时重新上锁（含期间新建的键）。
         /// 没有任何锁覆盖这些路径时直接返回 null（零开销）。可嵌套，内部按菜单根计数。
+        /// 判断依据是<b>注册表里真实存在的拒绝 ACE</b>（<see cref="HasContainerLock"/>），不是锁记录文件：
+        /// 只要菜单根还被我们的 ACL 锁着就放行——哪怕 locks.json 丢失、被重装清掉也一样能透锁写入。
         /// </summary>
         internal static IDisposable WriteScope(IEnumerable<string> registryPaths)
         {
             List<string> lifted = null;
             lock(Gate)
             {
-                List<GuardLockRecord> records = Load();
-                if(records.Count == 0) return null;
                 foreach(string regPath in registryPaths ?? Array.Empty<string>())
                 {
-                    if(!TryMapClassesSubPath(regPath, out string sub)) continue;
-                    foreach(GuardLockRecord record in records)
-                    {
-                        if(!TryMapClassesSubPath(record.Path, out string rootSub)) continue;
-                        if(!IsSubPathOrSelf(sub, rootSub)) continue;
-                        if(lifted == null) lifted = new List<string>();
-                        if(!lifted.Contains(record.StorePath, StringComparer.OrdinalIgnoreCase)) lifted.Add(record.StorePath);
-                    }
+                    string root = RootOf(regPath);
+                    if(root == null || !TryMapClassesSubPath(root, out string rootSub)) continue;
+                    string storePath = StoreRoot + "\\" + rootSub;
+                    if(!HasContainerLock(storePath)) continue;
+                    if(lifted == null) lifted = new List<string>();
+                    if(!lifted.Contains(storePath, StringComparer.OrdinalIgnoreCase)) lifted.Add(storePath);
                 }
                 if(lifted == null) return null;
                 try

@@ -4,6 +4,8 @@ using Rmemu.Methods;
 using System;
 using System.IO;
 using System.Linq;
+using System.Security.AccessControl;
+using System.Security.Principal;
 
 internal static partial class Program
 {
@@ -12,6 +14,7 @@ internal static partial class Program
         PerUserRegistrationsStayInCurrentUser();
         GuardDetectsAndRestoresTampering();
         GuardContainerLocksBlockHijackWrites();
+        PermissionDeniedWritesAreReportedTruthfully();
         Windows11MenuModeDetectionIsReadOnly();
     }
 
@@ -210,6 +213,25 @@ internal static partial class Program
                 "global protection locks every menu root");
             Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(rawRoot, true); using var sub = key.CreateSubKey("Rogue3"); }),
                 "global protection blocks writes on the menu root too");
+
+            // 重装清空配置 / 锁文件丢失后的自愈：ACL 才是事实源。只剩 ACL 锁、锁记录没了时：
+            // 外部写入仍被拒；Rmemu 自己写入仍能透锁（WriteScope 按真实 ACL 判断）；Reconcile 从 ACL 恢复记录。
+            File.Delete(locksPath);
+            GuardLocks.Invalidate();
+            Check(!GuardLocks.IsProtectionEnabled, "without the lock record file the record-based state looks unprotected");
+            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(rawRoot, true); using var sub = key.CreateSubKey("Rogue4"); }),
+                "the ACL lock still blocks other writers after the lock record file is lost");
+            Check(GuardLocks.IsLocked(fixtureRoot + @"\Good"), "IsLocked falls back to the real ACL when the lock records are gone");
+            using(var key = RegistryEx.GetRegistryKey(fixtureRoot + @"\Good", true)) key.SetValue("", "write through an acl-only lock");
+            using(var reread = RegistryEx.GetRegistryKey(fixtureRoot + @"\Good"))
+                Check((string)reread.GetValue("") == "write through an acl-only lock", "Rmemu writes pass through the lock even when the lock records are missing");
+            Check(WriteDenied(() => { using var key = Registry.CurrentUser.OpenSubKey(rawRoot + @"\Good", true); key.SetValue("", "hijacked"); }),
+                "the root is locked again right after an ACL-only lift");
+            Check(GuardLocks.ReconcileFromRegistry() == ContextGuard.RegistryRoots.Length && GuardLocks.IsProtectionEnabled,
+                "ReconcileFromRegistry rebuilds the lock records from the real ACLs");
+            Check(GuardLocks.List().Count(r => string.IsNullOrEmpty(r.AppName)) == ContextGuard.RegistryRoots.Length,
+                "the rebuilt records are persisted as global protection locks");
+
             Check(GuardLocks.DisableProtection(out error), "global protection can be disabled: " + error);
             Check(!GuardLocks.IsProtectionEnabled, "global protection is off after disabling");
             using(var key = RegistryEx.GetRegistryKey(fixtureRoot + @"\Good", true)) key.SetValue("", "writable after disable");
@@ -242,6 +264,46 @@ internal static partial class Program
         try { write(); return false; }
         catch(UnauthorizedAccessException) { return true; }
         catch(System.Security.SecurityException) { return true; }
+    }
+
+    /// <summary>
+    /// 权限被拒绝时要如实报“无权写入”（并提示需要管理员权限），不能谎称“注册项已被删除”：
+    /// .NET 的 OpenSubKey(writable:true) 在访问被拒时返回 null，之前因此被当成键不存在。
+    /// </summary>
+    private static void PermissionDeniedWritesAreReportedTruthfully()
+    {
+        string path = @"HKEY_CURRENT_USER\" + Fixture + @"\GuardDenied";
+        var deny = new RegistryAccessRule(WindowsIdentity.GetCurrent().User, RegistryRights.SetValue | RegistryRights.CreateSubKey,
+            InheritanceFlags.None, PropagationFlags.None, AccessControlType.Deny);
+        try
+        {
+            using(var target = RegistryEx.GetRegistryKey(path, true, true)) target.SetValue("", "denied");
+            using(RegistryKey target = RegistryEx.GetRegistryKey(path, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ReadPermissions | RegistryRights.ChangePermissions))
+            {
+                RegistrySecurity security = target.GetAccessControl(AccessControlSections.Access);
+                security.AddAccessRule(deny);
+                target.SetAccessControl(security);
+            }
+            bool written = ChangeHistory.TrySetRegistryValue("regression: denied write", path, "Flag", "1", RegistryValueKind.String, out string deniedError);
+            Check(!written && ChangeHistory.LastFailureNeedsAdmin, "a write blocked by permissions is reported as a permissions problem: " + deniedError);
+            Check(deniedError != null && deniedError.Contains(AppString.W("WriteAccessDenied", path)),
+                "the permission failure says the key cannot be written: " + deniedError);
+            Check(deniedError != null && !deniedError.Contains(AppString.W("KeyDeleted", path)),
+                "a denied write is not reported as a deleted key");
+        }
+        finally
+        {
+            using(RegistryKey target = RegistryEx.GetRegistryKey(path, RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryRights.ReadPermissions | RegistryRights.ChangePermissions))
+            {
+                if(target != null)
+                {
+                    RegistrySecurity security = target.GetAccessControl(AccessControlSections.Access);
+                    security.RemoveAccessRuleAll(deny);
+                    target.SetAccessControl(security);
+                }
+            }
+            RegistryEx.DeleteKeyTree(path);
+        }
     }
 
     /// <summary>Windows 11 经典菜单开关：只验证只读检测（测试绝不碰用户真实设置）。</summary>

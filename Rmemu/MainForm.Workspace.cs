@@ -451,6 +451,8 @@ namespace Rmemu
         private void RefreshGuardView()
         {
             if(guardView == null) return;
+            // 以真实 ACL 为准自愈锁记录（重装/丢配置后 ACL 还在锁着，但 locks.json 丢了 → 补回记录）。
+            GuardLocks.ReconcileFromRegistry();
             syncingGuardOptions = true;
             try
             {
