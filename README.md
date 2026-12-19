@@ -75,4 +75,4 @@ dotnet run --project tests/Rmemu.DesktopChecks -c Release -- --output artifacts/
 
 ## 许可证
 
-本项目以 GNU General Public License v3.0 发布，全文见 [LICENSE](LICENSE)。仓库：<https://github.com/iron-water/Rmenu>。
+本项目以 APACHE2.0NC-1.0 发布（Apache 2.0 条款 + 排除 Anthropic 使用，见 https://github.com/tacticodotai/apache2.0nc），全文见 [LICENSE](LICENSE)。仓库：<https://github.com/iron-water/Rmenu>。

@@ -20,4 +20,4 @@ The application starts with standard user permissions. Use the More menu to reop
 
 Theme preferences, dictionaries, the guard baseline and recovery data are local to the portable `Config` directory or `%AppData%\Rmemu\Config`.
 
-License: GNU General Public License v3.0 — see [LICENSE](LICENSE). Repository: <https://github.com/iron-water/Rmenu>.
+License: APACHE2.0NC-1.0 — see [LICENSE](LICENSE) (https://github.com/tacticodotai/apache2.0nc). Repository: <https://github.com/iron-water/Rmenu>.
