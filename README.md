@@ -1,25 +1,25 @@
 # Rmemu
 
-Windows 右键菜单管理工具。使用 .NET 11 Windows Forms，提供 Fluent 风格的任务导航、浅色 / 深色 / 跟随系统主题、搜索筛选、菜单来源面板、持久化启停记录与可撤销的写入、Windows 11 现代扩展诊断，以及面向篡改的「守护」。
+Windows 右键菜单管理工具。新版使用 .NET 11、WinUI 3 和 Windows Composition，支持拖入文件和文件夹分析菜单来源、全局搜索、菜单编辑、守护和更改记录。完整包保留 Windows Forms 兼容窗口。
 
 ## 运行与构建
 
-支持 Windows 10 / 11。开发需要 .NET 11 SDK；框架依赖版本运行需要 .NET 11 Desktop Runtime。旧版 Windows 与 .NET Framework 不在运行目标之内。
+在 Windows x64 上使用 .NET 11 SDK 构建。WinUI 工程的最低目标为 Windows 10 1809，窗口随显示器 DPI 调整。框架依赖构建需要 .NET 11 Desktop Runtime。
 
 ```powershell
 dotnet build Rmemu.sln -c Release
-dotnet run --project Rmemu/Rmemu.csproj
+dotnet run --project Rmemu.WinUI/Rmemu.WinUI.csproj -c Release -p:Platform=x64
 ```
 
-发布包含运行时的 x64 版本，目标电脑无需另装 .NET：
+使用 PowerShell 7 构建内含 .NET 和 Windows App SDK 的自包含包。
 
 ```powershell
-dotnet publish Rmemu/Rmemu.csproj -c Release -r win-x64 --self-contained true -o artifacts/publish/win-x64
+pwsh -NoProfile -File build/publish-winui.ps1
 ```
 
-发布后分发整个输出目录；语言、字典等内容位于 `Config`。这是一份自包含的托管桌面应用。WinForms 的 Native AOT / trimming 不属于受支持发布方案，工程明确关闭这两个选项；自包含发布不等于 Native AOT。
+保留整个输出目录，包括运行时、XBF、PRI、`Views` 和 `Config`。默认运行 `Rmemu.WinUI.exe`。完整包里的 `Rmemu.exe` 也会进入 WinUI。通过「更多 → 切换到兼容窗口」打开旧版，或退出后运行 `Rmenu-Classic.cmd`。单独构建 `Rmemu/Rmemu.csproj` 仍可启动兼容窗口。发布关闭裁剪、单文件和 Native AOT。详见[启动与发布](build/README.md)。
 
-在 Windows 上运行独立回归验证：
+以下命令在 Windows 上执行隔离回归。
 
 ```powershell
 dotnet run --project tests/Rmemu.Regression -c Release
@@ -27,30 +27,34 @@ dotnet run --project tests/Rmemu.Regression -c Release
 
 该验证在临时目录及独立 HKCU 注册表项中运行，覆盖只读绑定、启停与值类型恢复、ShellEx 移动、外部修改冲突、每用户菜单项、守护还原、跨进程恢复；结束后删除自己的数据。
 
-全量桌面检查会启动实际程序，在浅色 / 深色与两档窗口尺寸下遍历全部页面、滚动区域和可安全取消的应用弹窗，输出几何检查、截图及覆盖限制：
+在普通权限的交互桌面上，先检查兼容窗口，再分别检查完整发布包的 WinUI 页面及双入口互斥。将 `$package` 指向刚才脚本输出的实际目录。
 
 ```powershell
 dotnet run --project tests/Rmemu.DesktopChecks -c Release -- --output artifacts/full-review
+pwsh -File tests/Rmemu.WinUI.DesktopChecks/check.ps1 -ApplicationDir $package
+pwsh -File tests/Rmemu.WinUI.DesktopChecks/entries.ps1 -ApplicationDir $package
 ```
 
 这需要 Windows 交互式桌面。不会执行真实菜单删除、任意命令、UAC 或资源管理器重启；报告会逐项说明未覆盖部分，不能把这些排除项当作已通过。
 
-主题偏好存于 `Config\Theme.ini`。新导航与说明目前以中文提供；菜单字典保留多语言翻译。原生文件对话框、系统消息框及部分原生控件由 Windows 绘制，外观可能与应用内卡片略有差异。
+两个窗口共用 `Config\Theme.ini`、语言和字典。WinUI 提供跟随系统、浅色、深色主题。关闭系统动画或启用高对比度后会跳过页面及开关过渡。
 
 ## 第一次使用
 
-1. 不知道项目来自哪里：在概览点击「选择文件定位」，或把文件 / 文件夹拖进窗口。
-2. 整理菜单：选择左侧「菜单管理」，再从页面中的位置选择器切换文件、文件夹、桌面与空白处、新建、发送到及更多位置。
+1. 在概览点击「选择文件」或「选择文件夹」，也可以一次拖入多个对象。菜单分析会标出与几个所选对象有关。
+2. 选择左侧「菜单管理」，再从页面上方切换文件、文件夹、桌面与空白处、新建、发送到及更多位置。
 3. 搜索名称、命令或来源，也可按启用 / 停用状态筛选。点击项目查看来源，再使用开关启停。
-4. 打开「项目操作」查看重命名、导出注册表、修改命令等该项目实际支持的功能。优先使用停用；删除也会保存快照，可在「修改记录」里撤销。
+4. 点击条目查看来源、子菜单和可用操作。对能验证的普通静态命令，可编辑文字、命令与图标。建议优先停用。删除登记需要再次确认，已启用的自动备份失败时会停止删除。
 5. 在「修改记录与撤销」查看变更。支持恢复的操作会保存快照；撤销会核对当前注册表状态，发现外部修改时拒绝覆盖。
 6. 菜单未更新时，从「更多」重启资源管理器。会先提示可能关闭文件夹窗口、影响文件操作，确认后才执行。
-7. 不喜欢应用篡改菜单：打开左侧「守护」，建立一次基线；之后每 30 秒对比一次，发现新增 / 修改 / 删除的菜单项时在首页卡片提示，一键还原（还原本身也可撤销）。
-8. 菜单里看不到高级工具（增强菜单 / 详细编辑 / 软件规则 / 屏蔽列表 / IE）：到「设置」勾选「显示高级工具」。
+7. 打开「守护」建立基线。监测开启时每 30 秒检查一次。可还原的注册表差异会列出目标，文件内容差异供核对。WinUI 的自动还原需要本次会话单独确认。
+8. 在「设置」开启「显示高级工具」，可查看增强菜单、详细编辑、拖放、公共引用、屏蔽列表和 IE 菜单。
+
+**文件型菜单**　WinUI 可在普通用户权限下切换符合条件的「发送到」和 Win+X 项的隐藏属性，并按原文件身份撤销。快捷方式内容编辑、Win+X 排序与分组管理仍由兼容窗口提供，可从对应页面的文件夹按钮进入。
 
 「文件夹」包括外壳文件夹对象，「目录」指磁盘上的普通目录，「目录背景」是文件夹窗口的空白区域。一个文件的最终右键菜单可能由多个分类共同组成；来源定位并不执行第三方处理程序，也不是 Explorer 最终菜单的完整模拟器。
 
-快捷键：`Ctrl+F` 搜索、`F5` 刷新、`Ctrl+Z` 撤销支持恢复的操作、`Alt+←` 返回、`Esc` 清空搜索。文本编辑框内的 `Ctrl+Z` 保留为文本撤销。
+使用 `Ctrl+O` 选择文件、`Ctrl+F` 搜索、`F5` 刷新、`Ctrl+Z` 确认撤销最近一项可恢复操作、`Alt+←` 返回、`Esc` 清空搜索。文本编辑框内的 `Ctrl+Z` 保留为文本撤销。
 
 ## Windows 11 现代菜单
 
@@ -58,7 +62,7 @@ dotnet run --project tests/Rmemu.DesktopChecks -c Release -- --output artifacts/
 
 现代扩展页面读取当前用户应用包注册与真实的 `AppxManifest.xml`，识别 `windows.fileExplorerContextMenus` 声明；同时检查常用菜单位置的 `ExplorerCommandHandler` 注册。可查看包 / 提供程序、文件类型、CLSID 和清单 / 注册位置，不加载或执行第三方 COM 处理程序。
 
-支持范围必须区分：
+### 可管理范围
 
 - 传统 Shell / ShellEx 项仍使用原有注册表机制管理。
 - 对符合条件的非打包 COM 扩展，可使用系统 Shell Extensions Blocked 列表管理；实际是否被 Explorer 采纳取决于系统与扩展实现。
@@ -67,11 +71,13 @@ dotnet run --project tests/Rmemu.DesktopChecks -c Release -- --output artifacts/
 
 ## 配置与恢复
 
-优先使用可写的程序目录 `Config`；该目录不存在或不可写时使用 `%AppData%\Rmemu\Config`。主题设置、菜单字典、守护基线（`Config\Guard\baseline.json`）及备份保存在本地。历史记录与基线包含菜单来源路径与恢复数据，请按本地配置文件管理。
+优先使用程序目录中可写的 `Config`。目录不存在或不可写时使用 `%AppData%\Rmemu\Config`。主题、菜单字典、守护基线、备份和历史保存在本地。管理员的恢复记录使用独立的受保护目录。升级前请保留原 `Config`，不要将个人数据拷入对外分发包。
 
-浏览菜单不为读取而更改注册表所有权。默认以标准用户权限运行；管理系统级项目需要相应权限，可从「更多 → 以管理员身份重新打开」请求 Windows 授权。修改受保护项目仍可能失败，界面会核对实际状态。只安装给当前用户的软件把菜单项写在 `HKCU\Software\Classes`：这类项目在标准权限下即可停用 / 改名；新增菜单项写不进系统范围时会自动落到当前用户并提示。
+两个随包入口都可读取原有注册表日志。记录文件属性操作后，日志会使用 v2 格式。需返回旧界面时请使用同包兼容窗口，旧安装的 v1 程序无法读取 v2 日志。
 
-提供文件类型、发送到、打开方式、Win+X、增强菜单、软件规则、GUID 黑名单及旧版 IE 菜单工具。这些工具能否生效取决于对应 Windows / 软件版本。程序不会自行下载或替换当前可执行文件；「检查更新」只查看并打开本仓库的发布页面。
+浏览菜单不会更改注册表所有权。程序沿用启动者权限。管理系统级项目可从「更多 → 以管理员身份重新打开」请求 Windows 授权。受保护或有存储层冲突的项目可能仍为只读。WinUI 新建普通命令写入当前用户，保存时显示具体路径。
+
+更新检查可更新字典和已安装语言，手动检查还会读取发布说明。程序不会自行下载或替换当前可执行文件。
 
 ## 许可证
 

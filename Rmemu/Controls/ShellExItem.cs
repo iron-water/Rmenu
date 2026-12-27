@@ -41,7 +41,7 @@ namespace Rmemu.Controls
 
         public static readonly string[] DdhParts = { "DragDropHandlers", "-DragDropHandlers" };
         public static readonly string[] CmhParts = { "ContextMenuHandlers", "-ContextMenuHandlers" };
-        public static readonly Guid LnkOpenGuid = new Guid("00021401-0000-0000-c000-000000000046");
+        public static readonly Guid LnkOpenGuid = ShellTarget.LnkOpenGuid;
 
         public ShellExItem(Guid guid, string regPath)
         {
@@ -76,13 +76,22 @@ namespace Rmemu.Controls
         public bool IsDragDropItem => ParentKeyName.EndsWith(DdhParts[0], StringComparison.OrdinalIgnoreCase);
 
 
+        internal ShellTarget CreateVisibilityTarget() => new ShellTarget(RegPath, Guid);
+        internal (ShellTarget Target, bool Confirmed) PendingToggle;
+
+        internal void FollowVisibility(bool visible)
+        {
+            if(ParentKeyName.StartsWith('-') == visible) RegPath = ShellTarget.AlternatePath(RegPath);
+        }
+
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public bool ItemVisible
         {
             get
             {
-                string[] parts = IsDragDropItem ? DdhParts : CmhParts;
-                return ParentKeyName.Equals(parts[0], StringComparison.OrdinalIgnoreCase);
+                bool visible = CreateVisibilityTarget().ReadVisibility();
+                FollowVisibility(visible);
+                return visible;
             }
             set
             {
@@ -127,7 +136,15 @@ namespace Rmemu.Controls
             TsiRegExport = new RegExportMenuItem(this);
             TsiDeleteMe = new DeleteMeMenuItem(this);
 
-            ChkVisible.PreCheckChanging += TryProtectOpenItem;
+            ChkVisible.PreCheckChanging += () =>
+            {
+                PendingToggle = default;
+                ShellTarget target = CreateVisibilityTarget();
+                bool confirm = ChkVisible.Checked && target.RequiresConfirmation;
+                if(confirm && !TryProtectOpenItem()) return false;
+                PendingToggle = (target, confirm);
+                return true;
+            };
         }
 
         protected override void BuildContextMenu()

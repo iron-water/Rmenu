@@ -14,6 +14,7 @@ namespace Rmemu.Methods
     sealed class Updater
     {
         private static int updating;
+        internal static bool IsUpdating => Volatile.Read(ref updating) != 0;
         internal static string LastError { get; private set; }
 
         internal static bool IsUpdateDue(DateTime lastCheck, int frequency, DateTime today)
@@ -24,6 +25,29 @@ namespace Rmemu.Methods
         {
             int day = AppConfig.UpdateFrequency;
             if(IsUpdateDue(AppConfig.LastCheckUpdateTime, day, DateTime.Today)) Task.Run(() => Update(false));
+        }
+
+        /// <summary>WinUI supplies its own progress, failure and release UI.</summary>
+        internal static bool TryUpdateFiles(out string error)
+        {
+            if(Interlocked.CompareExchange(ref updating, 1, 0) != 0)
+            {
+                error = AppString.W("UpdateBusy");
+                return false;
+            }
+            try
+            {
+                LastError = error = null;
+                if(!UpdateText(false))
+                {
+                    error = LastError ?? AppString.Message.WebDataReadFailed;
+                    return false;
+                }
+                AppConfig.LastCheckUpdateTime = DateTime.Today;
+                return true;
+            }
+            catch(Exception ex) { error = LastError = ex.Message; return false; }
+            finally { Volatile.Write(ref updating, 0); }
         }
 
         /// <summary>更新字典；手动操作时查看原项目的上游发布</summary>

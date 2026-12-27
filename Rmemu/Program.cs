@@ -15,7 +15,9 @@ namespace Rmemu
         [STAThread]
         static void Main()
         {
-            if(!SingleInstance.WaitForPreviousInstance(Environment.GetCommandLineArgs())) return;
+            string[] args = Environment.GetCommandLineArgs();
+            if(!SingleInstance.WaitForPreviousInstance(args)) return;
+            if(SingleInstance.ForwardToWinUI(args)) return;
             Application.SetHighDpiMode(HighDpiMode.SystemAware);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -29,7 +31,10 @@ namespace Rmemu
             AppString.General.AppName = "Rmemu";
             Updater.PeriodicUpdate();
             XmlDicHelper.ReloadDics();
-            Application.Run(new MainForm());
+            var form = new MainForm();
+            if(SingleInstance.TryGetClassicRoute(args, out int group, out int index))
+                form.Shown += (_, _) => form.JumpItem(group, index);
+            Application.Run(form);
         }
 
         /// <summary>记录未处理异常并提示用户，不让异常逃进消息循环。</summary>

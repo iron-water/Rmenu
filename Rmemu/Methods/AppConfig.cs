@@ -27,7 +27,7 @@ namespace Rmemu.Methods
         public const string GithubShellNewRawDir = "https://raw.githubusercontent.com/iron-water/Rmenu/master/Rmemu/Properties/Resources/ShellNew";
         public const string GithubTexts = "https://raw.githubusercontent.com/iron-water/Rmenu/master/Rmemu/Properties/Resources/Texts";
 
-        public static readonly string AppConfigDir = $@"{Application.StartupPath}\Config";
+        public static readonly string AppConfigDir = Path.Combine(AppContext.BaseDirectory, "Config");
         public static readonly string AppDataDir = Environment.ExpandEnvironmentVariables(@"%AppData%\Rmemu");
         public static readonly string AppDataConfigDir = $@"{AppDataDir}\Config";
         public static readonly string ConfigDir = SelectConfigDirectory(AppConfigDir, AppDataConfigDir);
@@ -127,7 +127,7 @@ namespace Rmemu.Methods
                 Directory.CreateDirectory(dirPath);
                 //根配置目录本身不删：IsFirstRun 与语言引导都靠它是否存在。
                 if(dirPath == ConfigDir) continue;
-                Application.ApplicationExit += (sender, e) =>
+                AppDomain.CurrentDomain.ProcessExit += (sender, e) =>
                 {
                     try
                     {

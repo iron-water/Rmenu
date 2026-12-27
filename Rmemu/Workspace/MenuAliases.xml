@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Display and search hints for scanned registrations only. Never used as an inventory or an action source. -->
+<MenuAliases>
+  <!-- The package identity name, publisher ID and verb ID must all match. Version and architecture may change. -->
+  <Package name="WinRAR.ShellExtension" publisher="d9ma7nkbkv4rp" verb="ATopItemWinRAR"
+           en="WinRAR" />
+  <Package name="Microsoft.PowerToys.NewPlusContextMenu" publisher="8wekyb3d8bbwe" verb="NewPlusCommand"
+           en="New+" zh="新建+" terms="PowerToys New+" />
+  <Package name="Microsoft.PowerToys.ImageResizerContextMenu" publisher="8wekyb3d8bbwe" verb="ImageResizerCommand"
+           en="PowerToys Image Resizer" zh="PowerToys 调整图片大小" />
+  <Package name="io.appmakes.typora.shell" publisher="gch7g208myg82" verb="OpenInTypora"
+           en="Open in Typora" terms="在 Typora 中打开" />
+  <Package name="OpenAI.Codex" publisher="2p2nqsd0c76g0" verb="OpenProjectInCodex"
+           en="Open project in ChatGPT" terms="在 ChatGPT 中打开项目" />
+  <Package name="Microsoft.WindowsTerminal" publisher="8wekyb3d8bbwe" verb="OpenTerminalHere"
+           en="Open in Terminal" zh="在终端中打开" terms="Open in Windows Terminal" />
+  <Package name="ThunderExt2" publisher="k7m1ax7k3rjhr" verb="UploadToThunder"
+           en="Upload to Thunder Cloud Drive" zh="上传到迅雷云盘" />
+  <Package name="ThunderExt1" publisher="k7m1ax7k3rjhr" verb="PlayWithThunder"
+           en="Play with Thunder Player" zh="使用 迅雷播放器 播放" />
+  <Package name="Microsoft.WindowsNotepad" publisher="8wekyb3d8bbwe" verb="OpenInNotepad"
+           en="Edit in Notepad" zh="在记事本中编辑" />
+  <Package name="QQExtension" publisher="fv0hcek9q9tbw" verb="QQExtension"
+           en="Send via QQ" zh="通过QQ发送到" />
+  <Package name="PixPinContextMenu" publisher="9mnqdg1kkwem8" verb="PixPinContextMenu"
+           en="Pin with PixPin" zh="使用 PixPin 贴图" />
+  <Package name="Microsoft.Windows.Photos" publisher="8wekyb3d8bbwe" verb="AShellEdit"
+           en="Edit with Photos" zh="使用“照片”编辑" />
+  <Package name="Microsoft.Windows.Photos" publisher="8wekyb3d8bbwe" verb="ShellEdit"
+           en="Edit with Photos" zh="使用“照片”编辑" />
+  <Package name="Microsoft.Paint" publisher="8wekyb3d8bbwe" verb="EditInPaint"
+           en="Edit with Microsoft Paint" zh="使用 Microsoft 画图进行编辑" />
+
+  <!-- A classic handler can produce several commands. Hints supplement the original handler title. -->
+  <Handler clsid="09a47860-11b0-4da5-afa5-26d86198a780" en="Scan with Microsoft Defender…"
+           zh="使用 Microsoft Defender 扫描…" terms="使用 Microsoft Defender扫描..." />
+  <Handler clsid="b5c2806d-20a3-49a0-a123-a96d0f0d1682" en="Thunder extension" zh="迅雷扩展" />
+  <Handler clsid="84d68575-e186-46ad-b0cb-baeb45ee29c0" en="PowerToys File Locksmith" zh="PowerToys 文件锁匠" />
+  <Handler clsid="0440049f-d1dc-4e46-b27b-98393d79486b" en="PowerToys PowerRename" zh="PowerToys 批量重命名" />
+</MenuAliases>

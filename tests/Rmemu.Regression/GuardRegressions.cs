@@ -120,6 +120,24 @@ internal static partial class Program
 
             // 接管之后，真正的外来改动依然被报出来并可还原。
             using(var hijack2 = Registry.CurrentUser.OpenSubKey(rootSub + @"\Alpha\command", true)) hijack2.SetValue("", "hijacked2.exe %1");
+            // A second operation can depend on another key but must never adopt its external changes.
+            var previouslyConfirmed = ChangeHistory.ReadProtectionHistory().Next;
+            var observed = ChangeHistory.CaptureSnapshot(root + @"\Alpha");
+            var next = ChangeHistory.CaptureSnapshot(root + @"\Beta");
+            var updated = ChangeHistory.CloneNode(next);
+            updated.Values.Add(ChangeHistory.EncodeValue("OwnSetting", RegistryValueKind.DWord, 1));
+            Check(ChangeHistory.TryApplyChanges("Write Beta, observe Alpha", root + @"\Beta", [
+                ChangeHistory.PlanChange(root + @"\Alpha", observed, observed),
+                ChangeHistory.PlanChange(root + @"\Beta", next, updated),
+                new RegistryHistoryChange { Path = root + @"\Missing" }
+            ], out error), "multi-key guard fixture: " + error);
+            Check(!ChangeHistory.IsOwnResult(root + @"\Alpha") && !ChangeHistory.IsOwnResult(root + @"\Missing"),
+                "a read-only precondition is not an edit or a deletion");
+            Check(ContextGuard.Check().Any(change => change.Name == "Alpha"), "writing Beta does not adopt the external edit to Alpha");
+            var current = ChangeHistory.ReadProtectionHistory().Next;
+            Check(previouslyConfirmed != null && !ChangeHistory.TryUndoConfirmed(previouslyConfirmed, out error)
+                && ReferenceEquals(current, ChangeHistory.ReadProtectionHistory().Next), "stale undo confirmation cannot target a newer entry");
+            Check(ChangeHistory.TryUndoConfirmed(current, out error), "undo guarded multi-key transaction: " + error);
             Check(!ChangeHistory.IsOwnResult(root + @"\Alpha"), "a state that Rmemu never wrote is not treated as an own change");
             Check(ContextGuard.Check().Any(change => change.Kind == GuardChangeKind.Changed && change.Name == "Alpha"),
                 "external changes are still reported after adopting Rmemu's own changes");

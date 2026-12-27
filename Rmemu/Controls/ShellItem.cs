@@ -15,9 +15,7 @@ namespace Rmemu.Controls
         ITsiIconItem, ITsiWebSearchItem, ITsiFilePathItem, ITsiRegPathItem, ITsiRegDeleteItem, ITsiRegExportItem
     {
         /// <summary>Shell公共引用子菜单注册表项路径</summary>
-        public const string CommandStorePath = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\CommandStore\shell";
-
-        private const string OpenInNewWindowPath = @"HKEY_CLASSES_ROOT\Folder\shell\opennewwindow";
+        public const string CommandStorePath = ShellTarget.CommandStorePath;
 
         /// <summary>Shell类型菜单特殊注册表项名默认名称</summary>
         /// <remarks>字符串资源在windows.storage.dll里面</remarks>
@@ -57,7 +55,7 @@ namespace Rmemu.Controls
         private string CommandPath => $@"{RegPath}\command";
         public string KeyName => RegistryEx.GetKeyName(RegPath);
         protected virtual bool IsSubItem => false;
-        private bool IsOpenItem => KeyName.ToLowerInvariant() == "open";
+        private bool IsOpenItem => KeyName.Equals("open", StringComparison.OrdinalIgnoreCase);
         public string ItemFilePath => GuidInfo.GetFilePath(Guid) ?? ObjectPath.ExtractFilePath(ItemCommand);
         private bool HasIcon => !IconLocation.IsNullOrWhiteSpace() || HasLUAShield;
 
@@ -168,71 +166,18 @@ namespace Rmemu.Controls
             }
         }
 
+        internal ShellTarget CreateVisibilityTarget() => new ShellTarget(RegPath) { IsSubItem = this.IsSubItem };
+        internal (ShellTarget Target, bool Confirmed) PendingToggle;
+
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public bool ItemVisible
         {
-            get
-            {
-                using(RegistryKey key = RegistryEx.GetRegistryKey(RegPath))
-                {
-                    if(key == null) throw new IOException(AppString.W("MenuKeyDeleted"));
-                    if(WinOsVersion.Current >= WinOsVersion.Win10_1703 && Convert.ToInt32(key.GetValue("HideBasedOnVelocityId", 0)) == 0x639bc8) return false;
-                    if(!IsSubItem)
-                    {
-                        if(key.GetValue("LegacyDisable", null) != null || key.GetValue("ProgrammaticAccessOnly", null) != null) return false;
-                        if(WinOsVersion.Current > WinOsVersion.Vista && (Convert.ToInt32(key.GetValue("CommandFlags", 0)) & 8) != 0) return false;
-                    }
-                    return true;
-                }
-            }
+            get => CreateVisibilityTarget().ReadVisibility();
             set
             {
                 if(!ChangeHistory.TryChangeVisibility(this, value, out _, out string error))
                     throw new IOException(error);
             }
-        }
-
-        internal RegistryHistoryNode CreateVisibilitySnapshot(RegistryHistoryNode original, bool visible)
-        {
-            RegistryHistoryNode result = ChangeHistory.CloneNode(original);
-            void Remove(string name) => result.Values.RemoveAll(value => value.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-            void Set(string name, RegistryValueKind kind, string data)
-            {
-                Remove(name);
-                result.Values.Add(new RegistryHistoryValue { Name = name, Kind = kind, Data = new[] { data } });
-            }
-            void RemoveLegacyValues()
-            {
-                Remove("LegacyDisable");
-                Remove("ProgrammaticAccessOnly");
-                RegistryHistoryValue flags = result.Values.Find(value => value.Name.Equals("CommandFlags", StringComparison.OrdinalIgnoreCase));
-                if(WinOsVersion.Current > WinOsVersion.Vista && flags != null && (Convert.ToInt32(flags.GetData()) & 8) != 0)
-                {
-                    int remaining = Convert.ToInt32(flags.GetData()) & ~8;
-                    if(remaining == 0) Remove("CommandFlags");
-                    else Set("CommandFlags", RegistryValueKind.DWord, remaining.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                }
-            }
-            if(visible)
-            {
-                Remove("HideBasedOnVelocityId");
-                RemoveLegacyValues();
-            }
-            else
-            {
-                if(WinOsVersion.Current >= WinOsVersion.Win10_1703)
-                    Set("HideBasedOnVelocityId", RegistryValueKind.DWord, (0x639bc8).ToString(System.Globalization.CultureInfo.InvariantCulture));
-                else if(IsSubItem) throw new InvalidOperationException(AppString.Message.CannotHideSubItem);
-                if(!IsSubItem)
-                {
-                    if(!RegPath.Equals(OpenInNewWindowPath, StringComparison.OrdinalIgnoreCase))
-                        Set("LegacyDisable", RegistryValueKind.String, "");
-                    Set("ProgrammaticAccessOnly", RegistryValueKind.String, "");
-                }
-                if(result.Values.Exists(value => value.Name.Equals("ShowAsDisabledIfHidden", StringComparison.OrdinalIgnoreCase))) RemoveLegacyValues();
-            }
-            result.Values.Sort((left, right) => StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name));
-            return result;
         }
 
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -423,7 +368,15 @@ namespace Rmemu.Controls
             TsiNeverDefault.Click += (sender, e) => this.NeverDefault = !TsiNeverDefault.Checked;
             TsiShowAsDisabled.Click += (sender, e) => this.ShowAsDisabledIfHidden = !TsiShowAsDisabled.Checked;
             TsiClsidLocation.Click += (sender, e) => ExternalProgram.JumpRegEdit(GuidInfo.GetClsidPath(Guid), null, AppConfig.OpenMoreRegedit);
-            ChkVisible.PreCheckChanging += () => !ChkVisible.Checked || TryProtectOpenItem();
+            ChkVisible.PreCheckChanging += () =>
+            {
+                PendingToggle = default;
+                ShellTarget target = CreateVisibilityTarget();
+                bool confirm = ChkVisible.Checked && target.RequiresConfirmation;
+                if(confirm && !TryProtectOpenItem()) return false;
+                PendingToggle = (target, confirm);
+                return true;
+            };
             BtnSubItems.MouseDown += (sender, e) => ShowSubItems();
             TsiShieldIcon.Click += (sender, e) => UseShieldIcon();
             ToolTipBox.SetToolTip(BtnSubItems, AppString.Tip.EditSubItems);

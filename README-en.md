@@ -1,23 +1,28 @@
 # Rmemu
 
-A Windows context menu manager built with .NET 11 Windows Forms. It provides Fluent-style task navigation, light / dark / system appearance, current-list search and status filters, source inspection, persistent change history with undoable writes, Windows 11 modern extension diagnostics, and an anti-tamper guard for the menu registry. See [中文使用说明](README.md) for the full workflow and support boundaries.
+Rmemu manages Windows context menus. The default desktop interface uses .NET 11, WinUI 3 and Windows Composition. Drop files or folders onto the window to inspect their menu registrations. Search the current list or the catalog, inspect a source, then review the scope before changing it. The [Chinese guide](README.md) describes the complete workflow.
 
-Guard: open “Guard” in the left navigation and create a baseline once. Every 30 seconds Rmemu compares the 16 context-menu registry roots (plus SendTo / WinX files) against that baseline; added, changed or removed items are reported on the home card and can be restored in one click. Restores go through the same undoable change history. Advanced tools (enhanced menus / detailed edit / rules / blocked list / IE) are hidden by default; enable “Show advanced tools” in Settings. Menu items that exist only for the current user (`HKCU\Software\Classes`) can be disabled, renamed and deleted without administrator rights; new items fall back to the current-user store when the machine-wide store is not writable.
+## Build and run
+
+On Windows x64 with the .NET 11 SDK and PowerShell 7, use the following commands.
 
 ```powershell
 dotnet build Rmemu.sln -c Release
-dotnet run --project Rmemu/Rmemu.csproj
-dotnet publish Rmemu/Rmemu.csproj -c Release -r win-x64 --self-contained true -o artifacts/publish/win-x64
+dotnet run --project Rmemu.WinUI/Rmemu.WinUI.csproj -c Release -p:Platform=x64
+dotnet run --project tests/Rmemu.Regression -c Release
+pwsh -NoProfile -File build/publish-winui.ps1
 ```
 
-The SDK is required to build. Framework-dependent builds require the .NET 11 Desktop Runtime; the self-contained publication includes it. Distribute the full publish directory including `Config`. WinForms Native AOT and trimming are not supported publication modes and are disabled.
+Distribute the entire self-contained package, including `Views`, `Config`, XBF and PRI files. Start `Rmemu.WinUI.exe`. The bundled `Rmemu.exe` forwards to WinUI by default. To use the Windows Forms compatibility window, choose **More → Switch to compatibility window** or exit and run `Rmenu-Classic.cmd`. See [launch and packaging](build/README.md).
 
-Use the home page to select a file and locate relevant menu categories. Select a location, search by name, command or source, inspect an entry, then toggle it. The application reads back the actual state. Supported registry changes have persistent snapshots; undo refuses to overwrite a state changed externally. Deletions also record a snapshot and can be undone from the change history.
+## Editing and recovery
 
-Modern extension diagnostics read actual package manifests and `ExplorerCommandHandler` registrations without loading third-party handlers. Packaged entries are inspection-only; eligible unpackaged in-process COM handlers can be blocked for the current user. Provider and Windows behavior may vary. Coverage warnings are shown. The scanner does not claim to simulate Explorer's final menu.
+Both hosts use the same settings, dictionaries and per-privilege journal. Start with **Disable** when possible. Verified actions support undo, including changes to the Hidden attribute of eligible SendTo and Win+X items. Undo stops on conflicting changes. Shortcut editing, Win+X group management and reordering remain in the compatibility window. When the journal contains file operations, use the bundled compatibility window for recovery. Earlier v1-only binaries cannot open the v2 journal.
 
-The application starts with standard user permissions. Use the More menu to reopen with administrator permission when needed. Browsing does not take registry ownership. Explorer restart asks for confirmation because it can close folder windows or affect file operations. The app never downloads or replaces its own executable; “Check for updates” only inspects and opens this repository's release page.
+Create a baseline in Guard to compare registrations and files every 30 seconds while monitoring is enabled. WinUI requires confirmation in the current session for automatic restoration. Review file content differences manually. Enable advanced tools in Settings to view more rules and extension controls.
 
-Theme preferences, dictionaries, the guard baseline and recovery data are local to the portable `Config` directory or `%AppData%\Rmemu\Config`.
+Package manifests and `ExplorerCommandHandler` registrations identify potential menu sources. Explorer and providers determine actual visibility. Packaged commands are inspection-only. Eligible unpackaged handlers can be blocked for the current user. The scanner does not invoke third-party commands.
+
+Settings use a writable adjacent `Config` or `%AppData%\Rmemu\Config`. Elevated operations have a separate protected recovery store. Update checks can refresh dictionaries and installed languages and display release information. The app never replaces its own executables.
 
 License: APACHE2.0NC-1.0 — see [LICENSE](LICENSE) (https://github.com/tacticodotai/apache2.0nc). Repository: <https://github.com/iron-water/Rmenu>.
