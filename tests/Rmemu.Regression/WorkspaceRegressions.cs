@@ -3,10 +3,27 @@ using Rmemu.Platform;
 using Rmemu.Workspace;
 using System;
 using System.Linq;
-using System.Threading;
 
 internal static partial class Program
 {
+    // Window sizing, Composition transitions and editor keyboard/accessibility behavior belong
+    // in the WinUI desktop checks. The headless runner never creates a window or reports those as passed.
+    private static void CoreIsHeadless()
+    {
+        var core = typeof(ChangeHistory).Assembly;
+        Check(core.GetName().Name == "Rmemu.Core" && core.EntryPoint == null && typeof(MenuWorkspace).Assembly == core,
+            "the workspace and journal share the headless core library");
+        string[] forbidden = { "System.Windows.Forms", "System.Drawing.Common", "PresentationCore", "PresentationFramework",
+            "Microsoft.WinUI", "Microsoft.UI.Xaml", "Microsoft.WindowsAppSDK", "Rmemu.WinUI", "Rmemu.Controls", "Rmemu.Ui" };
+        bool IsUiName(string name) => forbidden.Any(prefix => name == prefix || name.StartsWith(prefix + ".", StringComparison.Ordinal));
+        var dependencies = core.GetReferencedAssemblies().Select(reference => reference.Name)
+            .Where(name => name == "Rmemu" || IsUiName(name)).ToArray();
+        Check(dependencies.Length == 0, "core has no UI assembly references" + (dependencies.Length == 0 ? "" : ": " + string.Join(", ", dependencies)));
+        var controls = core.DefinedTypes.Select(type => type.FullName)
+            .Where(name => name == "Rmemu.MainForm" || IsUiName(name)).ToArray();
+        Check(controls.Length == 0, "core contains no legacy controls or host views" + (controls.Length == 0 ? "" : ": " + string.Join(", ", controls)));
+    }
+
     private static void WorkspaceRegressions()
     {
         var journal = ChangeHistory.ReadProtectionHistory();
@@ -35,13 +52,13 @@ internal static partial class Program
                 && url.Fragment == "", "Search escapes the full query");
         foreach(string template in new[] { "file:///D:/test/%s", "https://%s.example/", "https://x@host/?q=%s", "https://example/", "cmd:%s" })
             AssertThat(!MenuWorkspace.TrySearchAddress(template, "item", out _), "Invalid search template accepted");
-        var classic = @"C:\test\Rmemu.exe";
-        var modern = @"C:\test\Rmemu.WinUI.exe";
-        AssertThat(SingleInstance.SameInstall(classic, modern) && !SingleInstance.SameInstall(classic, @"D:\test\Rmemu.exe"), "Restart identity");
-        AssertThat(SingleInstance.MutexName(classic, @"C:\test\Config") == SingleInstance.MutexName(modern, @"c:\TEST\config\"), "Production instances share the config mutex");
-        AssertThat(SingleInstance.MutexName(modern, @"C:\user\config") != SingleInstance.MutexName(classic, @"C:\test\config"), "Different data directories must be isolated");
-        AssertThat(SingleInstance.TryGetClassicRoute(new[] { classic, "--classic", "0", "15" }, out _, out _)
-            && !SingleInstance.TryGetClassicRoute(new[] { classic, "--classic", "4", "99" }, out _, out _), "Invalid classic navigation");
+        const string product = @"C:\test\Rmemu.exe";
+        AssertThat(SingleInstance.SameInstall(product, @"c:\TEST\RMEMU.EXE")
+            && !SingleInstance.SameInstall(product, @"D:\test\Rmemu.exe")
+            && !SingleInstance.SameInstall(product, @"C:\test\Rmemu.WinUI.exe"), "Restart identity is limited to the single host");
+        string mutex = SingleInstance.MutexName(product, @"C:\test\Config");
+        AssertThat(mutex == SingleInstance.MutexName(product, @"c:\TEST\config\"), "Production instances share the config mutex");
+        AssertThat(mutex != SingleInstance.MutexName(product, @"C:\user\config"), "Different data directories must be isolated");
         AssertThat(ChangeHistory.ReadProtectionHistory().Entries.SequenceEqual(journal.Entries), "Loading and filtering wrote history");
     }
 }

@@ -5,7 +5,6 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Windows.Forms;
 
 namespace Rmemu.Methods
 {
@@ -23,8 +22,6 @@ namespace Rmemu.Methods
         public const string GithubLatestApi = "https://api.github.com/repos/iron-water/Rmenu/releases/latest";
         public const string GithubLangsApi = "https://api.github.com/repos/iron-water/Rmenu/contents/languages";
         public const string GithubLangsRawDir = "https://raw.githubusercontent.com/iron-water/Rmenu/master/languages";
-        public const string GithubShellNewApi = "https://api.github.com/repos/iron-water/Rmenu/contents/Rmemu/Properties/Resources/ShellNew";
-        public const string GithubShellNewRawDir = "https://raw.githubusercontent.com/iron-water/Rmenu/master/Rmemu/Properties/Resources/ShellNew";
         public const string GithubTexts = "https://raw.githubusercontent.com/iron-water/Rmenu/master/Rmemu/Properties/Resources/Texts";
 
         public static readonly string AppConfigDir = Path.Combine(AppContext.BaseDirectory, "Config");
@@ -148,13 +145,27 @@ namespace Rmemu.Methods
                 return;
             }
             if(language == "") language = CultureInfo.CurrentUICulture.Name;
-            LanguageIniPath = $@"{LangsDir}\{language}.ini";
-            if(!File.Exists(LanguageIniPath))
+            if(TryLanguageFile(language + ".ini", out string path) && File.Exists(path))
+            {
+                LanguageIniPath = path;
+            }
+            else
             {
                 //语言文件暂时缺失时只回退到内建词典，不改写用户的配置选择。
                 LanguageIniPath = "";
                 language = "";
             }
+        }
+
+        // Configuration, installed files and the remote listing must resolve to the same directory.
+        internal static bool TryLanguageFile(string name, out string path)
+        {
+            path = null;
+            if(string.IsNullOrWhiteSpace(name) || !name.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)) return false;
+            string code = Path.GetFileNameWithoutExtension(name);
+            return code.Trim() == code && DictionarySafety.IsSafeKeyName(code)
+                && !code.Equals("default", StringComparison.OrdinalIgnoreCase)
+                && DictionarySafety.TryResolveContainedFile(LangsDir, name, out path);
         }
 
         public static string LanguageIniPath { get; private set; }
@@ -176,20 +187,16 @@ namespace Rmemu.Methods
         {
             get
             {
-                try
-                {
-                    string time = GetGeneralValue("LastCheckUpdateTime");
-                    //二进制数据时间不会受系统时间格式影响
-                    return DateTime.FromBinary(Convert.ToInt64(time));
-                }
-                catch
-                {
-                    return DateTime.MinValue;
-                    //返回文件上次修改时间
-                    //return new FileInfo(Application.ExecutablePath).LastWriteTime;
-                }
+                // 未记录或损坏的时间戳都不应阻止下次检查。
+                if(!long.TryParse(GetGeneralValue("LastCheckUpdateTime"), out long time)) return DateTime.MinValue;
+                try { return DateTime.FromBinary(time); }
+                catch(ArgumentException) { return DateTime.MinValue; }
             }
-            set => SetGeneralValue("LastCheckUpdateTime", value.ToBinary());
+            set
+            {
+                SetGeneralValue("LastCheckUpdateTime", value.ToBinary());
+                if(LastCheckUpdateTime != value) throw new IOException($"{ConfigIni} (LastCheckUpdateTime)");
+            }
         }
 
         public static bool ProtectOpenItem

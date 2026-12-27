@@ -75,8 +75,7 @@ internal static partial class RuleCatalog
             string id = (enhance ? "enhance:" : "detailed:") + (user ? "user" : "web");
             try
             {
-                // ReloadDics seeds missing files and opens WinForms error dialogs. Read independent documents
-                // so a refresh never changes the dictionaries or retains shared mutable XML in the rows.
+                // A refresh must neither seed missing files nor retain mutable XML in the rows.
                 bool exists = File.Exists(path);
                 if(!exists && user) return;
                 string origin = user ? Pick("用户字典", "User dictionary") : exists

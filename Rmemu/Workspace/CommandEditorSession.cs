@@ -12,11 +12,12 @@ namespace Rmemu.Workspace;
 
 internal sealed record CommandFields(string Title, string Icon, string Command)
 {
-    internal string ValidationError()
+    internal string ValidationError(bool submenu = false)
     {
         if(string.IsNullOrWhiteSpace(Title)) return AppString.Message.TextCannotBeEmpty ?? AppString.W("SnapshotValuesBad");
         if(Title.Length >= 80) return AppString.Message.TextLengthCannotExceed80 ?? AppString.W("SnapshotValuesBad");
-        if(string.IsNullOrWhiteSpace(Command)) return AppString.Message.CommandCannotBeEmpty ?? AppString.W("SnapshotValuesBad");
+        if(submenu && Command != "") return AppString.W("SnapshotValuesBad");
+        if(!submenu && string.IsNullOrWhiteSpace(Command)) return AppString.Message.CommandCannotBeEmpty ?? AppString.W("SnapshotValuesBad");
         if(Icon == null || Command.Length > 32767 || Icon.Length > 32767 || Title.Any(char.IsControl)
             || Icon.Any(char.IsControl) || Command.Any(char.IsControl)) return AppString.W("SnapshotValuesBad");
         return null;
@@ -46,18 +47,33 @@ internal sealed partial class CommandEditorSession
     private readonly string subPath;
     internal string StoragePath { get; }
     internal bool IsNew => entry == null;
-    internal bool PerUser => StoragePath.StartsWith(CurrentUser, StringComparison.OrdinalIgnoreCase);
+    internal bool PerUser => StoragePath.StartsWith(@"HKEY_CURRENT_USER\", StringComparison.OrdinalIgnoreCase);
+    internal bool IsChild { get; }
+    internal bool IsSubmenu { get; }
+    private readonly Func<string, RegistryHistoryNode, bool> saveInParent;
+    internal bool CanCreateSubmenu => IsNew && !IsChild && !IsNamespaceVerb(subPath);
     internal CommandFields Fields { get; }
 
-    private CommandEditorSession(string path, string relative, MenuEntry original = null, RegistryHistoryNode snapshot = null)
+    private CommandEditorSession(string path, string relative, MenuEntry original = null, RegistryHistoryNode snapshot = null,
+        Func<string, RegistryHistoryNode, bool> saveInParent = null, bool child = false)
     {
+        this.saveInParent = saveInParent;
+        IsChild = child;
+        IsSubmenu = saveInParent != null && !child;
         StoragePath = path;
         subPath = relative;
         entry = original;
         before = snapshot;
-        Fields = IsNew ? new CommandFields("", "", "") : ReadFields(snapshot, RegistryEx.GetKeyName(path));
+        Fields = IsNew ? new CommandFields("", "", "") : IsSubmenu
+            ? new CommandFields(ReadString(snapshot, "MUIVerb") ?? RegistryEx.GetKeyName(path), ReadString(snapshot, "Icon") ?? "", "")
+            : ReadFields(snapshot, RegistryEx.GetKeyName(path));
         Options = ReadOptions();
     }
+
+    // A child editor has no independent commit route. Only the original cascade can validate and save its subtree.
+    internal static CommandEditorSession ForCascade(string path, MenuEntry original, RegistryHistoryNode snapshot,
+        Func<string, RegistryHistoryNode, bool> commit, bool child)
+        => new(path, null, original, snapshot, commit ?? throw new ArgumentNullException(nameof(commit)), child);
 
     internal static CommandEditorSession New(string scene, string argument)
     {
@@ -124,7 +140,7 @@ internal sealed partial class CommandEditorSession
             throw new UnauthorizedAccessException(AppString.W("WriteAccessDenied", path));
     }
 
-    private static void CheckParent(string relative)
+    internal static void CheckParent(string relative)
     {
         string parent = RegistryEx.GetParentPath(relative);
         CheckNamespaceParent(RegistryEx.GetParentPath(parent));
@@ -149,7 +165,7 @@ internal sealed partial class CommandEditorSession
         return (string)value.GetData();
     }
 
-    private static CommandFields ReadFields(RegistryHistoryNode node, string verb)
+    internal static CommandFields ReadFields(RegistryHistoryNode node, string verb)
     {
         // A delegate, nested menu, DDE command or installer command cannot be edited as a static command line.
         if(node.Shallow || node.SecurityDescriptor == null || node.Values.Any(value => DynamicValues.Contains(value.Name))
@@ -173,28 +189,32 @@ internal sealed partial class CommandEditorSession
 
     internal bool Save(CommandFields fields) => Save(fields, Options);
 
-    internal bool Save(CommandFields fields, CommandEditorOptions options)
+    internal bool Save(CommandFields fields, CommandEditorOptions options) => Save(fields, options, IsSubmenu);
+
+    internal bool Save(CommandFields fields, CommandEditorOptions options, bool submenu)
     {
+        if(submenu != IsSubmenu && !CanCreateSubmenu) throw new InvalidOperationException(AppString.W("NoSafeRestore"));
         ArgumentNullException.ThrowIfNull(fields);
         ArgumentNullException.ThrowIfNull(options);
-        if(fields.ValidationError() is string error) throw new ArgumentException(error);
+        if(fields.ValidationError(submenu) is string error) throw new ArgumentException(error);
         if(fields == Fields && options == Options) return false;
         RegistryHistoryNode desired = ChangeHistory.CloneNode(before) ?? new RegistryHistoryNode();
-        if(IsNew) desired.Children.Add("command", new RegistryHistoryNode());
+        if(IsNew && submenu) desired.Values.Add(ChangeHistory.EncodeValue("SubCommands", RegistryValueKind.String, ""));
+        else if(IsNew) desired.Children.Add("command", new RegistryHistoryNode());
         if(fields.Title != Fields.Title)
         {
-            string name = ReadString(desired, "MUIVerb") == null && ReadString(desired, "") != null ? "" : "MUIVerb";
+            string name = !submenu && ReadString(desired, "MUIVerb") == null && ReadString(desired, "") != null ? "" : "MUIVerb";
             SetString(desired, name, fields.Title);
         }
         if(fields.Icon != Fields.Icon) SetString(desired, "Icon", fields.Icon);
-        if(fields.Command != Fields.Command) SetString(desired.Children["command"], "", fields.Command);
+        if(!submenu && fields.Command != Fields.Command) SetString(desired.Children["command"], "", fields.Command);
         string description = IsNew ? AppString.W("AddItem") + " · " + fields.Title : AppString.W("ChangeSetting", fields.Title);
         return Commit(description, ApplyOptions(desired, options));
     }
 
     internal bool Delete()
     {
-        if(IsNew) throw new InvalidOperationException(AppString.W("NoSafeRestore"));
+        if(IsNew || saveInParent != null) throw new InvalidOperationException(AppString.W("NoSafeRestore"));
         // Undo needs the parent to permit recreation. The journal preflights full access to both deleted keys.
         CheckAccess(RegistryEx.GetParentPath(StoragePath));
         return Commit(AppString.W("DeleteItemDesc", Fields.Title), null);
@@ -202,6 +222,7 @@ internal sealed partial class CommandEditorSession
 
     private bool Commit(string description, RegistryHistoryNode desired)
     {
+        if(saveInParent != null) return saveInParent(description, desired);
         if(IsNew) CheckCreation();
         else if(!Names.Equals(Resolve(entry, subPath), StoragePath)) throw new IOException(AppString.W("KeyChangedElsewhere"));
         // The opposite store must remain absent through apply, verification and undo. It is never a write target.

@@ -335,8 +335,20 @@ internal static partial class Program
             File.WriteAllText(System.IO.Path.Combine(dir, "a.lnk"), "shortcut-a-renamed");
             File.Delete(System.IO.Path.Combine(dir, "b.lnk"));
             Check(ContextGuard.Check().Any(change => change.Kind == GuardChangeKind.FileChanged || change.Kind == GuardChangeKind.FileRemoved),
-                "before NoteOwnFiles the file guard reports the change");
-            ContextGuard.NoteOwnFiles(dir);
+                "before adopting the committed file images the guard reports both changes");
+            string unrelated = System.IO.Path.Combine(dir, "external.lnk");
+            File.WriteAllText(unrelated, "unrelated external change");
+            ContextGuard.NoteOwnFileChanges(new (string Path, byte[] Content)[]
+            {
+                (System.IO.Path.Combine(dir, "a.lnk"), System.Text.Encoding.UTF8.GetBytes("shortcut-a-renamed")),
+                (System.IO.Path.Combine(dir, "b.lnk"), null),
+                (System.IO.Path.Combine(dir, "outside", "c.lnk"), new byte[] { 42 })
+            });
+            ContextGuard.Invalidate();
+            var pending = ContextGuard.Check();
+            Check(pending.Count == 1 && pending[0].Kind == GuardChangeKind.FileAdded && pending[0].Path == unrelated,
+                "a file batch cannot claim unrelated changes in the same directory or outside a monitored root");
+            File.Delete(unrelated);
             Check(ContextGuard.Check().Count == 0, "the file guard baseline follows Rmemu's own file changes");
 
             // 别的程序改了文件 → 仍然报出并可还原。

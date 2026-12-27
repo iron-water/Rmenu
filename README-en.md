@@ -13,11 +13,11 @@ dotnet run --project tests/Rmemu.Regression -c Release
 pwsh -NoProfile -File build/publish-winui.ps1
 ```
 
-Distribute the entire self-contained package, including `Views`, `Config`, XBF and PRI files. Start `Rmemu.WinUI.exe`. The bundled `Rmemu.exe` forwards to WinUI by default. To use the Windows Forms compatibility window, choose **More → Switch to compatibility window** or exit and run `Rmenu-Classic.cmd`. See [launch and packaging](build/README.md).
+Keep the entire self-contained package, including `Views`, `Config`, XBF and PRI files. `Rmemu.exe` starts WinUI directly. The UI-free `Rmemu.Core.dll` handles discovery, transactions and recovery. See [packaging](build/README.md) and the [dependency audit](build/dependencies.md).
 
 ## Editing and recovery
 
-Both hosts use the same settings, dictionaries and per-privilege journal. Start with **Disable** when possible. Verified actions support undo, including changes to the Hidden attribute of eligible SendTo and Win+X items. Undo stops on conflicting changes. Shortcut editing, Win+X group management and reordering remain in the compatibility window. When the journal contains file operations, use the bundled compatibility window for recovery. Earlier v1-only binaries cannot open the v2 journal.
+Use **Disable** first when possible. In a standard user window you can edit shortcuts, manage Win+X groups and order, and change supported SendTo items. Review each preview. Undo stops on conflicting changes. The journal supports registry snapshots (v1), file attributes (v2) and batches of shortcut changes (v3). Keep a separate copy of all settings and history before downgrading: earlier versions cannot read newer journal formats.
 
 Create a baseline in Guard to compare registrations and files every 30 seconds while monitoring is enabled. WinUI requires confirmation in the current session for automatic restoration. Review file content differences manually. Enable advanced tools in Settings to view more rules and extension controls.
 

@@ -89,7 +89,7 @@ internal sealed partial class CommandEditorSession
     private static bool IsExtension(string type) => type.Length is > 1 and <= 255 && type.StartsWith('.') && !type.EndsWith('.')
         && !type.Contains("..") && type.All(c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_' or '+');
 
-    private static bool IsSupportedVerb(string relative)
+    internal static bool IsSupportedVerb(string relative)
     {
         string verb = RegistryEx.GetKeyName(relative);
         if(!DictionarySafety.IsSafeKeyName(verb) || verb.Trim() != verb || verb.Any(char.IsControl) || Reserved.Contains(verb)

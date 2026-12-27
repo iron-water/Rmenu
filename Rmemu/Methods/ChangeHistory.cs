@@ -1,10 +1,6 @@
-﻿using Rmemu.Ui;
-using Rmemu.Workspace;
+﻿using Rmemu.Workspace;
 using Rmemu.Platform;
 using Microsoft.Win32;
-using Rmemu.Controls;
-using Rmemu.Controls.Interfaces;
-using Rmemu.Methods;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -32,6 +28,9 @@ namespace Rmemu.Methods
         public List<RegistryHistoryChange> RegistryChanges { get; set; } = new List<RegistryHistoryChange>();
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public FileVisibility FileChange { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ShortcutTransaction.Batch ShortcutChange { get; set; }
+        [JsonIgnore] internal bool IsFileEntry => FileChange != null || ShortcutChange != null;
         [JsonIgnore] public bool HasSecuritySnapshots => RegistryChanges.All(change => Complete(change.Before) && Complete(change.After));
         private static bool Complete(RegistryHistoryNode node) => node == null || node.SecurityDescriptor != null && node.Children.Values.All(Complete);
         [JsonIgnore] public bool CanUndo => IsUndoable && !IsUndone && HasSecuritySnapshots;
@@ -194,14 +193,14 @@ namespace Rmemu.Methods
                 byte[] bytes = File.ReadAllBytes(JournalPath);
                 Journal journal = JsonSerializer.Deserialize<Journal>(bytes, JsonOptions);
                 journalFingerprint = SHA256.HashData(bytes);
-                if(journal == null || journal.Version is not (1 or 2) || journal.Entries == null)
+                if(journal == null || journal.Version is not (1 or 2 or 3) || journal.Entries == null)
                     throw new InvalidDataException(AppString.W("JournalUnsupported"));
                 foreach(ChangeHistoryEntry entry in journal.Entries)
                 {
                     if(entry == null || entry.RegistryChanges == null) throw new InvalidDataException(AppString.W("JournalIncomplete"));
-                    if(entry.FileChange != null)
+                    if(entry.IsFileEntry)
                     {
-                        if(journal.Version != 2) throw new InvalidDataException(AppString.W("JournalIncomplete"));
+                        if(journal.Version < (entry.ShortcutChange == null ? 2 : 3)) throw new InvalidDataException(AppString.W("JournalIncomplete"));
                         ValidateFileChange(entry);
                         continue;
                     }
@@ -266,7 +265,8 @@ namespace Rmemu.Methods
                 using(FileStream stream = new FileStream(temporaryPath, FileMode.Create, FileAccess.Write,
                     FileShare.None, 4096, FileOptions.WriteThrough))
                 {
-                    int version = saved.Any(entry => entry.FileChange != null) ? 2 : 1;
+                    int version = saved.Any(entry => entry.ShortcutChange != null) ? 3
+                        : saved.Any(entry => entry.FileChange != null) ? 2 : 1;
                     JsonSerializer.Serialize(stream, new Journal { Version = version, Entries = saved }, JsonOptions);
                     if(stream.Length > 64L * 1024 * 1024) throw new IOException(AppString.W("JournalFull"));
                     stream.Flush(true);
@@ -310,16 +310,14 @@ namespace Rmemu.Methods
             });
         }
 
-        public static bool ReadVisibility(IChkVisibleItem item) => item.ItemVisible;
-
         internal static void SetShellVisibility(ShellTarget target, bool expected, bool desired)
         {
             if(!TrySetShellVisibility(target, expected, desired, out _, out string error))
                 throw new IOException(error);
         }
 
-        private static bool TrySetShellVisibility(ShellTarget target, bool? expected, bool desired,
-            out bool actual, out string error, string text = null, bool normalize = false, (ShellTarget Target, bool Confirmed) click = default)
+        internal static bool TrySetShellVisibility(ShellTarget target, bool expected, bool desired,
+            out bool actual, out string error, bool normalize = false)
         {
             actual = false;
             error = null;
@@ -332,16 +330,16 @@ namespace Rmemu.Methods
                     using var lease = new JournalLease();
                     var state = target.Resolve();
                     actual = state.Visible;
-                    if(click.Target != null && click.Target != target || expected.HasValue && expected.Value != actual)
+                    if(expected != actual)
                         throw new IOException(AppString.W("KeyChangedElsewhere"));
-                    if(actual == desired && !normalize) { LastError = null; return true; }
+                    if(actual == desired && (!normalize || target.HandlerId.HasValue)) { LastError = null; return true; }
                     EnsureAvailable();
                     string source = state.Path;
                     RegistryHistoryNode original = Capture(source, CurrentView);
                     if(original == null) throw new IOException(AppString.W("MenuKeyDeleted"));
                     // 验证将交给 Apply 的同一份快照。捕获期间发生的状态或 CLSID 替换也必须拒绝。
                     if(target.ReadVisibility(source, original) != actual) throw new IOException(AppString.W("KeyChangedElsewhere"));
-                    target.EnsureCanToggle(source, actual, click.Confirmed, original);
+                    target.EnsureCanToggle(source, actual, false, original);
                     string destination = target.HandlerId.HasValue ? ShellTarget.AlternatePath(source) : source;
                     var changes = new List<RegistryHistoryChange>();
                     if(target.HandlerId.HasValue)
@@ -359,7 +357,7 @@ namespace Rmemu.Methods
                         changes.Add(new RegistryHistoryChange { Path = other });
                         if(target.HandlerId.HasValue) changes.Add(new RegistryHistoryChange { Path = ShellTarget.AlternatePath(other) });
                     }
-                    string description = AppString.W(desired ? "HistoryEnable" : "HistoryDisable", text ?? RegistryEx.GetKeyName(source));
+                    string description = AppString.W(desired ? "HistoryEnable" : "HistoryDisable", RegistryEx.GetKeyName(source));
                     changed = ExecuteRegistryChange(description, source, changes.ToArray(), out error, () =>
                     {
                         // 在持有回滚栈、日志尚未落盘时校验菜单语义和存储层，含另一位置并发出现的副本。
@@ -373,81 +371,6 @@ namespace Rmemu.Methods
                 if(!changed)
                 {
                     try { actual = target.ReadVisibility(); }
-                    catch(Exception readError) { error += "\r\n" + AppString.W("RereadFailed", readError.Message); }
-                }
-                LastError = error;
-            }
-            if(changed) Changed?.Invoke(null, EventArgs.Empty);
-            return changed;
-        }
-
-        public static bool TryChangeVisibility(IChkVisibleItem item, bool requested, out bool actual, out string error)
-            => TryChangeVisibility(item, requested, out actual, out error, false);
-
-        internal static bool TryChangeVisibility(IChkVisibleItem item, bool requested, out bool actual, out string error, bool normalize)
-        {
-            // 旧控件的确认只对这次点击有效。数据入口不接受绕过保护的参数。
-            if(item is ShellItem shell)
-            {
-                var click = shell.PendingToggle;
-                shell.PendingToggle = default;
-                bool? expected = click.Target != null ? !requested : normalize ? requested : null;
-                return TrySetShellVisibility(shell.CreateVisibilityTarget(), expected, requested, out actual, out error, shell.Text, normalize, click);
-            }
-            if(item is ShellExItem extension)
-            {
-                var click = extension.PendingToggle;
-                extension.PendingToggle = default;
-                bool success = TrySetShellVisibility(extension.CreateVisibilityTarget(), click.Target != null ? !requested : null,
-                    requested, out actual, out error, extension.Text, click: click);
-                if(success) extension.FollowVisibility(actual);
-                return success;
-            }
-            actual = false;
-            error = null;
-            bool changed = false;
-            LastFailureNeedsAdmin = false;
-            lock(Gate)
-            {
-                try
-                {
-                    using var lease = new JournalLease();
-                    actual = ReadVisibility(item);
-                    if(actual == requested) { LastError = null; return true; }
-                    EnsureAvailable();
-                    string text = ((MyListItem)item).Text;
-                    string description = AppString.W(requested ? "HistoryEnable" : "HistoryDisable", text);
-                    int previousCount = History.Count;
-                    item.ItemVisible = requested;
-                    actual = ReadVisibility(item);
-                    if(actual != requested) throw new InvalidOperationException(AppString.W("VisibilityRejected"));
-                    if(History.Count == previousCount)
-                    {
-                        var entry = new ChangeHistoryEntry
-                        {
-                            Description = description, Timestamp = DateTimeOffset.Now, Target = text,
-                            IsUndoable = false, NonUndoableReason = AppString.W("NoSafeRestore")
-                        };
-                        History.Add(entry);
-                        try { Save(); }
-                        catch(Exception saveError)
-                        {
-                            History.Remove(entry);
-                            throw new IOException(AppString.W("JournalSaveFailed"), saveError);
-                        }
-                    }
-                    changed = true;
-                    try { actual = ReadVisibility(item); }
-                    catch(Exception readError)
-                    {
-                        error = (error == null ? "" : error + "\r\n") + AppString.W("RereadFailed", readError.Message);
-                        changed = false;
-                    }
-                }
-                catch(Exception ex)
-                {
-                    error = AppString.W("VisibilityIncomplete") + DescribeFailure(ex);
-                    try { actual = ReadVisibility(item); }
                     catch(Exception readError) { error += "\r\n" + AppString.W("RereadFailed", readError.Message); }
                 }
                 LastError = error;
@@ -666,13 +589,6 @@ namespace Rmemu.Methods
             return LastFailureNeedsAdmin ? AppString.W("NeedAdminDetail", ex.Message) : ex.Message;
         }
 
-        public static bool UndoLast()
-        {
-            bool success = TryUndoLast(out string error);
-            if(!success && error != null) AppMessageBox.Show(error);
-            return success;
-        }
-
         public static bool TryUndoLast(out string error)
         {
             error = null;
@@ -686,33 +602,41 @@ namespace Rmemu.Methods
                     EnsureAvailable();
                     ChangeHistoryEntry entry = History.LastOrDefault(candidate => candidate.CanUndo);
                     if(entry == null) return false;
-                    if(!Matches(entry, false))
-                        throw new InvalidOperationException(AppString.W("UndoConflict") + entry.Target);
-                    var rollback = new Stack<Action>();
-                    try
+                    if(entry.IsFileEntry) success = ApplyFileEntry(entry, true, null, null, out error);
+                    else
                     {
-                        using(entry.FileChange == null ? GuardLocks.WriteScope(WritePaths(entry)) : null)
-                        {
-                            Apply(entry, true, rollback);
-                            if(!Matches(entry, true)) throw new IOException(AppString.W("UndoVerifyFailed"));
-                        }
-                        entry.IsUndone = true;
-                        Save();
-                        if(entry.FileChange == null) ContextGuard.NoteOwnChanges(ChangedPaths(entry));
+                        UndoRegistryEntry(entry);
+                        LastError = null;
+                        success = true;
                     }
-                    catch(Exception ex)
-                    {
-                        entry.IsUndone = false;
-                        throw new IOException(ex.Message + Rollback(entry, rollback), ex);
-                    }
-                    LastError = null;
-                    success = true;
                 }
                 catch(Exception ex) { LastError = AppString.W("UndoFailed") + DescribeFailure(ex); }
+                error = LastError;
             }
             if(success) Changed?.Invoke(null, EventArgs.Empty);
-            error = LastError;
             return success;
+        }
+
+        private static void UndoRegistryEntry(ChangeHistoryEntry entry)
+        {
+            if(!Matches(entry, false)) throw new InvalidOperationException(AppString.W("UndoConflict") + entry.Target);
+            var rollback = new Stack<Action>();
+            try
+            {
+                using(GuardLocks.WriteScope(WritePaths(entry)))
+                {
+                    Apply(entry, true, rollback);
+                    if(!Matches(entry, true)) throw new IOException(AppString.W("UndoVerifyFailed"));
+                }
+                entry.IsUndone = true;
+                Save();
+                ContextGuard.NoteOwnChanges(ChangedPaths(entry));
+            }
+            catch(Exception ex)
+            {
+                entry.IsUndone = false;
+                throw new IOException(ex.Message + Rollback(entry, rollback), ex);
+            }
         }
 
         // Other registry layers and association keys can be preconditions. Never lift locks for them or
@@ -784,8 +708,7 @@ namespace Rmemu.Methods
         }
 
         private static bool Matches(ChangeHistoryEntry entry, bool before)
-            => entry.FileChange != null ? entry.FileChange.Matches(before)
-                : entry.RegistryChanges.All(change => MatchesSnapshot(change, entry.View, before));
+            => entry.RegistryChanges.All(change => MatchesSnapshot(change, entry.View, before));
 
         private static bool MatchesSnapshot(RegistryHistoryChange change, RegistryView view, bool before)
         {
@@ -795,12 +718,6 @@ namespace Rmemu.Methods
 
         private static void Apply(ChangeHistoryEntry entry, bool before, Stack<Action> rollback)
         {
-            if(entry.FileChange != null)
-            {
-                ValidateFileChange(entry);
-                entry.FileChange.Apply(before, rollback);
-                return;
-            }
             if(!Matches(entry, !before)) throw new IOException(AppString.W("KeyChangedElsewhere"));
             foreach(RegistryHistoryChange change in entry.RegistryChanges)
                 PreflightRemoval(change.Path, before ? change.After : change.Before, before ? change.Before : change.After, entry.View);
@@ -815,7 +732,7 @@ namespace Rmemu.Methods
             var errors = new List<string>();
             // 写入结束后已重新上锁。日志落盘失败时，逆操作也需要临时放行。
             IDisposable scope = null;
-            if(rollback.Count > 0 && entry.FileChange == null)
+            if(rollback.Count > 0 && !entry.IsFileEntry)
             {
                 try { scope = GuardLocks.WriteScope(WritePaths(entry)); }
                 catch(Exception ex) { errors.Add(ex.Message); }

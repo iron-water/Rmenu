@@ -50,7 +50,7 @@ internal static class SourceActions
         var actions = new List<Button>();
         var status = Plain("");
         bool busy = false;
-        void Add(string caption, Func<string> run)
+        void Add(string caption, Func<string> run, Action<string> onUiThread = null)
         {
             var button = new Button { Content = caption };
             actions.Add(button);
@@ -64,7 +64,11 @@ internal static class SourceActions
                 {
                     status.Text = caption + "…";
                     string result = await Task.Run(run, token);
-                    if(!token.IsCancellationRequested && status.IsLoaded) status.Text = result;
+                    if(!token.IsCancellationRequested && status.IsLoaded)
+                    {
+                        onUiThread?.Invoke(result);
+                        status.Text = result;
+                    }
                 }
                 catch(OperationCanceledException) when(token.IsCancellationRequested) { }
                 catch(Exception ex)
@@ -88,17 +92,11 @@ internal static class SourceActions
             if(!string.Equals(source.FileLocation, entry.Source, StringComparison.OrdinalIgnoreCase))
                 Detail(Pick("来源文件", "Source file"), source.FileLocation);
             Add(Pick("在资源管理器中选中", "Select in File Explorer"), () =>
-            {
-                string file = source.CheckedFile(token).FullName;
-                string explorer = SystemViewer("explorer.exe");
-                var start = new ProcessStartInfo(explorer) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(explorer) };
-                start.ArgumentList.Add(AppConfig.OpenMoreExplorer ? "/n,/select," : "/select,");
-                start.ArgumentList.Add(file);
-                token.ThrowIfCancellationRequested();
-                using var process = Process.Start(start) ?? throw new IOException(Pick("无法打开资源管理器。", "Could not start File Explorer."));
-                return Pick("已请求选中来源文件", "Requested file selection") + "\n" + file;
-            });
-            // A native properties verb can activate third-party property-sheet handlers. Show filesystem metadata in place.
+                NativeFileActions.SelectInExplorer(source.CheckedFile(token).FullName, token));
+            // Third-party property sheets must never run with the administrator's token.
+            if(!ChangeHistory.IsElevated)
+                Add(Pick("Windows 系统属性…", "Windows properties…"), () => source.CheckedFile(token).FullName,
+                    path => NativeFileActions.ShowProperties(path, token));
             Add(Pick("文件属性", "File properties"), () =>
             {
                 var file = source.CheckedFile(token);

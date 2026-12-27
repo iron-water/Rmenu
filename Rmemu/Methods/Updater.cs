@@ -1,189 +1,90 @@
-﻿using Rmemu.Ui;
-using Rmemu.Platform;
-using Rmemu.Methods;
+﻿using Rmemu.Platform;
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows.Forms;
-using System.Xml;
 
-namespace Rmemu.Methods
+namespace Rmemu.Methods;
+
+/// <summary>Updates installed dictionaries and languages only. The host presents the result.</summary>
+internal static class Updater
 {
-    sealed class Updater
+    private static int updating;
+    internal static bool IsUpdating => Volatile.Read(ref updating) != 0;
+
+    internal static bool IsUpdateDue(DateTime lastCheck, int frequency, DateTime today)
+        => frequency >= 0 && (today.Date - lastCheck.Date).TotalDays >= frequency;
+
+    internal static Task<string> PeriodicUpdateAsync() =>
+        IsUpdateDue(AppConfig.LastCheckUpdateTime, AppConfig.UpdateFrequency, DateTime.Today)
+            ? UpdateFilesAsync() : Task.FromResult<string>(null);
+
+    // The same gate covers both triggers. Acquire it before yielding so a configuration
+    // move cannot start in the gap between scheduling and beginning the downloads.
+    internal static async Task<string> UpdateFilesAsync(Func<string, Task<string>> download = null)
     {
-        private static int updating;
-        internal static bool IsUpdating => Volatile.Read(ref updating) != 0;
-        internal static string LastError { get; private set; }
-
-        internal static bool IsUpdateDue(DateTime lastCheck, int frequency, DateTime today)
-            => frequency >= 0 && (today.Date - lastCheck.Date).TotalDays >= frequency;
-
-        /// <summary>定期检查更新</summary>
-        public static void PeriodicUpdate()
+        if(Interlocked.CompareExchange(ref updating, 1, 0) != 0) return AppString.W("UpdateBusy");
+        try
         {
-            int day = AppConfig.UpdateFrequency;
-            if(IsUpdateDue(AppConfig.LastCheckUpdateTime, day, DateTime.Today)) Task.Run(() => Update(false));
+            using var client = download == null ? new UAWebClient() : null;
+            return await Task.Run(() => DownloadFilesAsync(download ?? client.GetWebStringAsync)).ConfigureAwait(false);
         }
+        catch(Exception error) { return AppString.W("DictUpdateFailed") + error.Message; }
+        finally { Volatile.Write(ref updating, 0); }
+    }
 
-        /// <summary>WinUI supplies its own progress, failure and release UI.</summary>
-        internal static bool TryUpdateFiles(out string error)
+    private static async Task<string> DownloadFilesAsync(Func<string, Task<string>> download)
+    {
+        var files = new List<(string Path, string Url, string Root)>
         {
-            if(Interlocked.CompareExchange(ref updating, 1, 0) != 0)
+            (AppConfig.WebGuidInfosDic, AppConfig.GithubTexts, null),
+            (AppConfig.WebEnhanceMenusDic, AppConfig.GithubTexts, "Data"),
+            (AppConfig.WebDetailedEditDic, AppConfig.GithubTexts, "Data"),
+            (AppConfig.WebUwpModeItemsDic, AppConfig.GithubTexts, "Scene")
+        };
+        foreach(string path in Directory.EnumerateFiles(AppConfig.LangsDir, "*.ini"))
+            if(AppConfig.TryLanguageFile(Path.GetFileName(path), out string language))
+                files.Add((language, AppConfig.GithubLangsRawDir, null));
+
+        var failures = new string[files.Count];
+        await Parallel.ForEachAsync(Enumerable.Range(0, files.Count), new ParallelOptions { MaxDegreeOfParallelism = 4 },
+            async (index, _) =>
             {
-                error = AppString.W("UpdateBusy");
-                return false;
-            }
-            try
-            {
-                LastError = error = null;
-                if(!UpdateText(false))
+                var (path, url, root) = files[index];
+                string name = Path.GetFileName(path);
+                try
                 {
-                    error = LastError ?? AppString.Message.WebDataReadFailed;
-                    return false;
+                    string source = url == AppConfig.GithubLangsRawDir && name.Equals("ar-DZ.ini", StringComparison.OrdinalIgnoreCase)
+                        ? "ar-DZ عربية" : name;
+                    string contents = await download(url + "/" + Uri.EscapeDataString(source)).ConfigureAwait(false);
+                    if(url == AppConfig.GithubLangsRawDir) ReadLanguage(contents);
+                    else if(root == null && (!UAWebClient.IsValidText(contents)
+                        || !new IniReader(new StringBuilder(contents)).Sections.Any(id => Guid.TryParse(id, out Guid _))))
+                        throw InvalidContent("INI [GUID]");
+                    if(!UAWebClient.WriteDownloadedText(path, contents, root))
+                        throw InvalidContent(root == null ? "INI" : $"XML <{root}>");
                 }
-                AppConfig.LastCheckUpdateTime = DateTime.Today;
-                return true;
-            }
-            catch(Exception ex) { error = LastError = ex.Message; return false; }
-            finally { Volatile.Write(ref updating, 0); }
-        }
+                catch(Exception error) { failures[index] = $"{name} — {error.Message}"; }
+            }).ConfigureAwait(false);
 
-        /// <summary>更新字典；手动操作时查看原项目的上游发布</summary>
-        /// <param name="isManual">是否为手动点击更新</param>
-        public static void Update(bool isManual)
-        {
-            if(Interlocked.CompareExchange(ref updating, 1, 0) != 0)
-            {
-                if(isManual) AppMessageBox.Show(AppString.W("UpdateBusy"));
-                return;
-            }
-            try
-            {
-                LastError = null;
-                bool complete = UpdateText(isManual);
-                //部分文件失败时不记本次检查：否则网络/权限故障后 30 天内都不会再重试。
-                if(complete) AppConfig.LastCheckUpdateTime = DateTime.Today;
-                if(isManual) CheckLatestRelease();
-            }
-            catch(Exception ex)
-            {
-                LastError = ex.Message;
-                if(isManual) AppMessageBox.Show(AppString.W("DictUpdateFailed") + ex.Message);
-            }
-            finally { Volatile.Write(ref updating, 0); }
-        }
+        // Never postpone a retry after a partial update or an unverified write.
+        if(failures.Any(error => error != null))
+            return AppString.W("DictUpdateFailed") + string.Join(Environment.NewLine, failures.Where(error => error != null));
+        AppConfig.LastCheckUpdateTime = DateTime.Today;
+        return null;
+    }
 
-        /// <summary>只查看原项目发布信息，永不下载或替换此分支的可执行文件。</summary>
-        private static void CheckLatestRelease()
-        {
-            string releaseUrl = AppConfig.GithubLatest;
-            try
-            {
-                using(UAWebClient client = new UAWebClient())
-                {
-                    string apiUrl = AppConfig.GithubLatestApi;
-                    XmlDocument document = client.GetWebJsonToXml(apiUrl);
-                    XmlNode root = document?.DocumentElement;
-                    string version = root?.SelectSingleNode("tag_name")?.InnerText;
-                    if(string.IsNullOrWhiteSpace(version)) throw new InvalidDataException(AppString.W("UpstreamVersionUnreadable"));
-                    string notes = root.SelectSingleNode("body")?.InnerText;
-                    string message = AppString.W("UpstreamLatest", version)
-                        + AppString.W("UpstreamNote");
-                    if(!string.IsNullOrWhiteSpace(notes)) message += "\r\n\r\n" + MachinedInfo(notes);
-                    message += AppString.W("UpstreamOpenPage");
-                    if(AppMessageBox.Show(message, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                        ExternalProgram.OpenWebUrl(releaseUrl);
-                }
-            }
-            catch(Exception ex)
-            {
-                string message = AppString.W("UpstreamReadFailed") + ex.Message
-                    + AppString.W("UpstreamOpenPage2");
-                if(AppMessageBox.Show(message, MessageBoxButtons.YesNo) == DialogResult.Yes)
-                    ExternalProgram.OpenWebUrl(releaseUrl);
-            }
-        }
+    private static InvalidDataException InvalidContent(string expected) => new($"{AppString.W("VerifyFailed")} ({expected})");
 
-        /// <summary>更新程序字典</summary>
-        /// <param name="isManual">是否为手动点击更新</param>
-        private static bool UpdateText(bool isManual)
-        {
-            string dirUrl;
-            string[] filePaths;
-            void WriteFiles(string dirName, out string succeeded, out string failed)
-            {
-                succeeded = failed = "";
-                foreach(string filePath in filePaths)
-                {
-                    bool flag;
-                    try
-                    {
-                        using(UAWebClient client = new UAWebClient())
-                        {
-                            string contents = client.GetWebString($"{dirUrl}/{Path.GetFileName(filePath)}");
-                            string expectedRoot = filePath.Equals(AppConfig.WebUwpModeItemsDic, StringComparison.OrdinalIgnoreCase) ? "Scene"
-                                : Path.GetExtension(filePath).Equals(".xml", StringComparison.OrdinalIgnoreCase) ? "Data" : null;
-                            flag = contents != null && UAWebClient.WriteDownloadedText(filePath, contents, expectedRoot);
-                        }
-                    }
-                    catch(Exception ex) when(ex is IOException || ex is UnauthorizedAccessException || ex is System.Security.SecurityException)
-                    {
-                        flag = false;
-                        LastError = ex.Message;
-                    }
-                    string item = "\r\n ● " + Path.GetFileName(filePath);
-                    if(flag) succeeded += item;
-                    else failed += item;
-                }
-                dirName = "\r\n\r\n" + dirName + ":";
-                if(succeeded != "") succeeded = dirName + succeeded;
-                if(failed != "") failed = dirName + failed;
-            }
-
-            dirUrl = AppConfig.GithubTexts;
-            filePaths = new[]
-            {
-                AppConfig.WebGuidInfosDic, AppConfig.WebEnhanceMenusDic,
-                AppConfig.WebDetailedEditDic, AppConfig.WebUwpModeItemsDic
-            };
-            WriteFiles("Dictionaries", out string succeeded1, out string failed1);
-
-            dirUrl = AppConfig.GithubLangsRawDir;
-            filePaths = Directory.GetFiles(AppConfig.LangsDir, "*.ini");
-            WriteFiles("Languages", out string succeeded2, out string failed2);
-
-            if(isManual)
-            {
-                string failed = failed1 + failed2;
-                string succeeded = succeeded1 + succeeded2;
-                if(failed != "") AppMessageBox.Show(AppString.Message.WebDataReadFailed + failed);
-                if(succeeded != "") AppMessageBox.Show(AppString.Message.DicUpdateSucceeded + succeeded,
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-            return failed1 == "" && failed2 == "";
-        }
-
-        /// <summary>加工处理更新信息，去掉标题头</summary>
-        private static string MachinedInfo(string info)
-        {
-            StringBuilder result = new StringBuilder();
-            string[] lines = info.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
-            for(int m = 0; m < lines.Length; m++)
-            {
-                string line = lines[m];
-                for(int n = 1; n <= 6; n++)
-                {
-                    if(line.StartsWith(new string('#', n) + ' '))
-                    {
-                        line = line.Substring(n + 1);
-                        break;
-                    }
-                }
-                result.AppendLine(line);
-            }
-            return result.ToString();
-        }
+    internal static IniReader ReadLanguage(string contents)
+    {
+        if(!UAWebClient.IsValidText(contents)) throw InvalidContent("INI");
+        var language = new IniReader(new StringBuilder(contents));
+        if(string.IsNullOrWhiteSpace(language.GetValue("General", "Language")))
+            throw InvalidContent("INI [General] Language");
+        return language;
     }
 }

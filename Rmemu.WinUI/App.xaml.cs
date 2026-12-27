@@ -22,7 +22,7 @@ public partial class App : Application
         try
         {
             string[] command = Environment.GetCommandLineArgs();
-            if(!SingleInstance.WaitForPreviousInstance(command) || SingleInstance.IsRunning())
+            if(!SingleInstance.WaitForPreviousInstance(command) || SingleInstance.IsRunning(ShellActions.Activate))
             {
                 Exit();
                 return;

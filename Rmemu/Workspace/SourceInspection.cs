@@ -1,10 +1,13 @@
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 using Rmemu.Methods;
 using Rmemu.Platform;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -17,6 +20,7 @@ internal sealed class SourceInspection
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private readonly MenuEntry entry;
     private readonly RegistryHistoryNode baseline;
+    private readonly string localServerCommand;
     private readonly List<string> modules = new();
     internal string Command { get; }
     internal Guid? ClassId { get; }
@@ -65,6 +69,7 @@ internal sealed class SourceInspection
             RegistryLocation = SpecialCatalog.OwnedRegistration(row);
             if(RegistryLocation == null && IsPackagedClass(row)) RegistryLocation = row.Source;
             if(SpecialCatalog.OwnedFile(row) is string file && IsFileLiteral(file)) FileLocation = file;
+            else if(RegistryLocation != null) FileLocation = CommandExecutable(Command);
             return;
         }
         try
@@ -83,7 +88,11 @@ internal sealed class SourceInspection
                 ?? Parse(Text(dropTarget, "CLSID")) ?? Parse(explorer);
             baseline = snapshot;
             RegistryLocation = row.Target.RegPath;
-            if(ClassId is not Guid id) return;
+            if(ClassId is not Guid id)
+            {
+                FileLocation = CommandExecutable(Command);
+                return;
+            }
             // A GUID is the only value allowed into a COM lookup. Server strings remain literal, even REG_EXPAND_SZ.
             using var clsid = Registry.ClassesRoot.OpenSubKey($@"CLSID\{id:B}");
             foreach(string server in new[] { "InprocServer32", "LocalServer32" })
@@ -95,6 +104,11 @@ internal sealed class SourceInspection
                 {
                     modules.Add(server + " · " + value);
                     if(server == "InprocServer32" && IsModule(value)) FileLocation = value;
+                    else if(server == "LocalServer32" && FileLocation == null && CommandExecutable(value) is string executable)
+                    {
+                        localServerCommand = value;
+                        FileLocation = executable;
+                    }
                 }
             }
             if(modules.Count == 0) Diagnostic = AppString.W("UnregisteredCom");
@@ -172,6 +186,27 @@ internal sealed class SourceInspection
         && !value.Contains(".exe ", StringComparison.OrdinalIgnoreCase) && !value.Contains(".dll ", StringComparison.OrdinalIgnoreCase)
         && !value.Contains(" -", StringComparison.Ordinal);
 
+    // A command may supply only its explicit first executable. Never search PATH, expand variables,
+    // resolve a relative name or treat an argument (including a script or DLL) as the source file.
+    internal static string CommandExecutable(string command)
+    {
+        if(string.IsNullOrWhiteSpace(command) || command.Length > 32767 || command.Any(char.IsControl)) return null;
+        string path;
+        if(command[0] == '"')
+        {
+            int end = command.IndexOf('"', 1);
+            if(end < 0 || end + 1 < command.Length && command[end + 1] != ' ') return null;
+            path = command[1..end];
+        }
+        else
+        {
+            int space = command.IndexOf(' ');
+            path = space < 0 ? command : command[..space];
+        }
+        return IsFileLiteral(path) && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            && Path.GetFileName(path).Length > 4 ? path : null;
+    }
+
     internal string CheckedRegistryPath(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -204,8 +239,9 @@ internal sealed class SourceInspection
         if(baseline != null && ClassId is Guid id)
         {
             CheckedRegistryPath(token);
-            using var key = Registry.ClassesRoot.OpenSubKey($@"CLSID\{id:B}\InprocServer32");
-            if(!Names.Equals(key?.GetValue("", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string, path))
+            string server = localServerCommand == null ? "InprocServer32" : "LocalServer32";
+            using var key = Registry.ClassesRoot.OpenSubKey($@"CLSID\{id:B}\{server}");
+            if(key?.GetValue("", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string != (localServerCommand ?? path))
                 throw new IOException(AppString.W("ExtensionClassChanged"));
         }
         else if(entry.Payload is ModernExtensionEntry { IsPackaged: true } item)
@@ -217,30 +253,68 @@ internal sealed class SourceInspection
             if(!Names.Equals(directory, package?.GetValue("Path", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string))
                 throw new IOException(AppString.W("KeyChangedElsewhere"));
         }
+        else if(Command != null && RegistryLocation != null)
+        {
+            CheckedRegistryPath(token);
+            if(path != CommandExecutable(Command)) throw new IOException(AppString.W("KeyChangedElsewhere"));
+        }
         else if(!Names.Equals(path, SpecialCatalog.OwnedFile(entry, verify: true))) throw new IOException(AppString.W("KeyChangedElsewhere"));
 
         return CheckLocalFile(path, token);
     }
 
-    internal static FileInfo CheckLocalFile(string path, CancellationToken token)
+    internal static FileInfo CheckLocalFile(string path, CancellationToken token) =>
+        WithLocalObject(path, false, token, _ =>
+        {
+            var file = new FileInfo(path);
+            if(!file.Exists) throw new IOException(AppString.W("RecoveryNotFile", path));
+            return file;
+        });
+
+    // Keep every component open without delete sharing until the resource is copied or the viewer is invoked.
+    // Only a folder action can accept a directory as the last component. No Shell path parsing or link resolution.
+    internal static T WithLocalObject<T>(string path, bool allowDirectory, CancellationToken token, Func<SafeFileHandle, T> use)
     {
         token.ThrowIfCancellationRequested();
         if(!IsFileLiteral(path) || new DriveInfo(path[..3]).DriveType != DriveType.Fixed)
             throw new InvalidDataException(AppString.W("RecordPathInvalid"));
-        // Inspect ancestors from the drive down. Never traverse a junction, symlink, mount point or cloud placeholder.
-        for(int i = path.IndexOf('\\', 3); i >= 0; i = path.IndexOf('\\', i + 1))
+        var handles = new Stack<SafeFileHandle>();
+        try
         {
-            token.ThrowIfCancellationRequested();
-            var attributes = File.GetAttributes(path[..i]);
-            if((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Offline)) != FileAttributes.Directory)
-                throw new IOException(AppString.W("RecoveryReparse", path[..i]));
+            for(int i = 3; ; i++)
+            {
+                i = path.IndexOf('\\', i);
+                token.ThrowIfCancellationRequested();
+                bool leaf = i < 0;
+                string part = leaf ? path : path[..i];
+                const uint readDataAndAttributes = 0x81, genericRead = 0x80000000, backupSemantics = 0x02000000,
+                    openReparsePoint = 0x00200000, openNoRecall = 0x00100000;
+                var handle = CreateFileW(@"\\?\" + part, leaf && !allowDirectory ? genericRead : readDataAndAttributes,
+                    leaf && !allowDirectory ? FileShare.Read : FileShare.ReadWrite, IntPtr.Zero, FileMode.Open,
+                    backupSemantics | openReparsePoint | openNoRecall, IntPtr.Zero);
+                handles.Push(handle);
+                if(handle.IsInvalid)
+                {
+                    var error = new Win32Exception(Marshal.GetLastPInvokeError());
+                    throw new IOException(error.Message, error);
+                }
+                var attributes = File.GetAttributes(handle);
+                const FileAttributes recall = (FileAttributes)(0x40000 | 0x400000); // RECALL_ON_OPEN / RECALL_ON_DATA_ACCESS
+                if((attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.Device | recall)) != 0
+                    || !leaf && !attributes.HasFlag(FileAttributes.Directory))
+                    throw new IOException(AppString.W("RecoveryReparse", part));
+                if(!leaf) continue;
+                if(!allowDirectory && attributes.HasFlag(FileAttributes.Directory)) throw new IOException(AppString.W("RecoveryNotFile", path));
+                token.ThrowIfCancellationRequested();
+                return use(handle);
+            }
         }
-        var file = new FileInfo(path);
-        if(!file.Exists || (file.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Offline | FileAttributes.Device)) != 0)
-            throw new IOException(AppString.W("RecoveryNotFile", path));
-        token.ThrowIfCancellationRequested();
-        return file;
+        finally { while(handles.TryPop(out var handle)) handle.Dispose(); }
     }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, FileShare share, IntPtr security,
+        FileMode disposition, uint flags, IntPtr template);
 
     internal string Export(CancellationToken token)
     {

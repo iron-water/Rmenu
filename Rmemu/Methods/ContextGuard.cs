@@ -331,41 +331,39 @@ namespace Rmemu.Methods
             catch(Exception) { } // 守护辅助，任何失败都不影响主流程
         }
 
-        /// <summary>
-        /// Rmemu 自己改了守护照看的文件型菜单（SendTo / WinX 文件夹里的 .lnk、desktop.ini 等）后，
-        /// 把基线里该目录的文件条目重新同步到当前状态。只接受守护监视的目录（<see cref="FileDirectories"/>），
-        /// 其它目录零开销跳过。永不抛异常。
-        /// </summary>
-        internal static void NoteOwnFiles(string directory)
+        /// <summary>Adopt only the verified file images committed by this transaction, including deletions.</summary>
+        internal static void NoteOwnFileChanges(IEnumerable<(string Path, byte[] Content)> changes)
         {
-            if(string.IsNullOrEmpty(directory)) return;
+            if(changes == null) return;
             try
             {
                 lock(Gate)
                 {
                     GuardBaseline baseline = Load();
                     if(baseline == null) return;
-                    string normalized = directory.TrimEnd('\\');
-                    string target = null;
-                    foreach(string root in FileDirectories)
-                        if(string.Equals(root.TrimEnd('\\'), normalized, StringComparison.OrdinalIgnoreCase)) { target = root; break; }
-                    if(target == null) return;
-                    string targetDir = target.TrimEnd('\\');
-                    baseline.Files.RemoveAll(file => string.Equals(Path.GetDirectoryName(file.Path)?.TrimEnd('\\'), targetDir, StringComparison.OrdinalIgnoreCase));
-                    if(Directory.Exists(target))
+                    var roots = new HashSet<string>(FileDirectories.Select(Path.TrimEndingDirectorySeparator), StringComparer.OrdinalIgnoreCase);
+                    var files = new Dictionary<string, GuardFile>(StringComparer.OrdinalIgnoreCase);
+                    foreach(GuardFile old in baseline.Files) files[old.Path] = old;
+                    bool changed = false;
+                    foreach(var (path, content) in changes)
                     {
-                        foreach(string file in Directory.GetFiles(target))
+                        if(!Path.IsPathFullyQualified(path) || !roots.Contains(Path.GetDirectoryName(path))) continue;
+                        if(content == null) { changed |= files.Remove(path); continue; }
+                        files[path] = new GuardFile
                         {
-                            var entry = new GuardFile { Path = file, Sha256 = HashFile(file) };
-                            if(new FileInfo(file).Length <= MaxStoredFileBytes)
-                                entry.Content = Convert.ToBase64String(File.ReadAllBytes(file));
-                            baseline.Files.Add(entry);
-                        }
+                            Path = path,
+                            Sha256 = Convert.ToHexString(SHA256.HashData(content)),
+                            Content = content.Length <= MaxStoredFileBytes ? Convert.ToBase64String(content) : null
+                        };
+                        changed = true;
                     }
-                    Save(baseline);
+                    if(changed) Save(new GuardBaseline
+                    {
+                        CreatedUtc = baseline.CreatedUtc, Entries = baseline.Entries, Files = files.Values.ToList()
+                    });
                 }
             }
-            catch(Exception) { }
+            catch(Exception ex) { LastError = AppString.W("GuardBaselineFailed", ex.Message); }
         }
 
         /// <summary>把任意注册表路径映射成守护基线里的「菜单项」条目路径（守护根下第一层子项）；不相干的路径返回空。</summary>

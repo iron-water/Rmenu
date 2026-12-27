@@ -3,8 +3,6 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
-using System.Windows.Forms;
-using ComTypes = System.Runtime.InteropServices.ComTypes;
 
 namespace Rmemu.Platform
 {
@@ -15,7 +13,7 @@ namespace Rmemu.Platform
         [Guid("000214F9-0000-0000-C000-000000000046")]
         interface IShellLinkW
         {
-            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, ref WIN32_FIND_DATAW pfd, uint fFlags);
+            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, IntPtr pfd, uint fFlags);
             void GetIDList(out IntPtr ppidl);
             void SetIDList(IntPtr pidl);
             void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);
@@ -87,22 +85,7 @@ namespace Rmemu.Platform
             Reserved = 0x80000000
         }
 
-        [StructLayout(LayoutKind.Sequential, Pack = 4, CharSet = CharSet.Unicode)]
-        struct WIN32_FIND_DATAW
-        {
-            public uint dwFileAttributes;
-            public ComTypes.FILETIME ftCreationTime;
-            public ComTypes.FILETIME ftLastAccessTime;
-            public ComTypes.FILETIME ftLastWriteTime;
-            public uint nFileSizeHigh;
-            public uint nFileSizeLow;
-            public uint dwReserved0;
-            public uint dwReserved1;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = MAX_PATH)]
-            public string cFileName;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)]
-            public string cAlternateFileName;
-        }
+        public enum WindowState { Normal, Minimized, Maximized }
 
         public struct ICONLOCATION
         {
@@ -110,11 +93,10 @@ namespace Rmemu.Platform
             public int IconIndex;
         }
 
-        private const int MAX_PATH = 260;
-        private const int INFOTIPSIZE = 1024;
-
-        private const uint SLGP_UNCPRIORITY = 2;
-        private const int STGM_READWRITE = 2;
+        // Read saved text only. Do not ask Explorer to search for, resolve or inspect the target.
+        private const int TextCapacity = 32768;
+        private const uint SLGP_RAWPATH = 4;
+        private const int STGM_READ = 0;
 
         private const int SW_SHOWMAXIMIZED = 3;
         private const int SW_SHOWMINIMIZED = 2;
@@ -131,9 +113,8 @@ namespace Rmemu.Platform
         {
             get
             {
-                StringBuilder targetPath = new StringBuilder(MAX_PATH);
-                WIN32_FIND_DATAW data = new WIN32_FIND_DATAW();
-                shellLinkW.GetPath(targetPath, targetPath.Capacity, ref data, SLGP_UNCPRIORITY);
+                StringBuilder targetPath = new StringBuilder(TextCapacity);
+                shellLinkW.GetPath(targetPath, targetPath.Capacity, IntPtr.Zero, SLGP_RAWPATH);
                 return targetPath.ToString();
             }
             set
@@ -146,7 +127,7 @@ namespace Rmemu.Platform
         {
             get
             {
-                StringBuilder arguments = new StringBuilder(INFOTIPSIZE);
+                StringBuilder arguments = new StringBuilder(TextCapacity);
                 shellLinkW.GetArguments(arguments, arguments.Capacity);
                 return arguments.ToString();
             }
@@ -160,7 +141,7 @@ namespace Rmemu.Platform
         {
             get
             {
-                StringBuilder dirPath = new StringBuilder(MAX_PATH);
+                StringBuilder dirPath = new StringBuilder(TextCapacity);
                 shellLinkW.GetWorkingDirectory(dirPath, dirPath.Capacity);
                 return dirPath.ToString();
             }
@@ -174,7 +155,7 @@ namespace Rmemu.Platform
         {
             get
             {
-                StringBuilder iconPath = new StringBuilder(MAX_PATH);
+                StringBuilder iconPath = new StringBuilder(TextCapacity);
                 shellLinkW.GetIconLocation(iconPath, iconPath.Capacity, out int iconIndex);
                 return new ICONLOCATION { IconPath = iconPath.ToString(), IconIndex = iconIndex };
             }
@@ -192,7 +173,7 @@ namespace Rmemu.Platform
         {
             get
             {
-                StringBuilder description = new StringBuilder(INFOTIPSIZE);
+                StringBuilder description = new StringBuilder(TextCapacity);
                 shellLinkW.GetDescription(description, description.Capacity);
                 return description.ToString();
             }
@@ -202,54 +183,40 @@ namespace Rmemu.Platform
             }
         }
 
-        public Keys HotKey
+        // Preserve the packed key code and modifier bits without depending on a UI framework.
+        public int HotKey
         {
             get
             {
                 shellLinkW.GetHotKey(out ushort key);
-                int hotKey = ((key & 0xFF00) << 8) | (key & 0xFF);
-                return (Keys)hotKey;
+                return ((key & 0xff00) << 8) | (key & 0xff);
             }
             set
             {
-                if((value & Keys.Modifiers) == 0) throw new ArgumentException("Hotkey must include a modifier key.");
-                ushort key = unchecked((ushort)(((int)(value & Keys.Modifiers) >> 8) | (int)(value & Keys.KeyCode)));
-                shellLinkW.SetHotKey(key);
+                if(value != 0 && ((value & 0xff0000) == 0 || (value & ~0xff00ff) != 0))
+                    throw new ArgumentException("Hotkey must include a modifier key.");
+                shellLinkW.SetHotKey((ushort)(((value & 0xff0000) >> 8) | (value & 0xff)));
             }
         }
 
-        public FormWindowState WindowStyle
+        public WindowState WindowStyle
         {
             get
             {
                 shellLinkW.GetShowCmd(out int style);
-                switch(style)
+                return style switch
                 {
-                    case SW_SHOWMINIMIZED:
-                    case SW_SHOWMINNOACTIVE:
-                        return FormWindowState.Minimized;
-                    case SW_SHOWMAXIMIZED:
-                        return FormWindowState.Maximized;
-                    case SW_SHOWNORMAL:
-                    default:
-                        return FormWindowState.Normal;
-                }
+                    SW_SHOWMINIMIZED or SW_SHOWMINNOACTIVE => WindowState.Minimized,
+                    SW_SHOWMAXIMIZED => WindowState.Maximized,
+                    _ => WindowState.Normal
+                };
             }
-            set
+            set => shellLinkW.SetShowCmd(value switch
             {
-                int style;
-                switch(value)
-                {
-                    case FormWindowState.Minimized:
-                        style = SW_SHOWMINIMIZED; break;
-                    case FormWindowState.Maximized:
-                        style = SW_SHOWMAXIMIZED; break;
-                    case FormWindowState.Normal:
-                    default:
-                        style = SW_SHOWNORMAL; break;
-                }
-                shellLinkW.SetShowCmd(style);
-            }
+                WindowState.Minimized => SW_SHOWMINIMIZED,
+                WindowState.Maximized => SW_SHOWMAXIMIZED,
+                _ => SW_SHOWNORMAL
+            });
         }
 
         public bool RunAsAdministrator
@@ -270,9 +237,13 @@ namespace Rmemu.Platform
 
         public ShellLink(string lnkPath = null)
         {
-            try { shellLinkW = (IShellLinkW)new CShellLink(); }
-            catch { throw new COMException("Failed to create ShellLink object."); }
-            Load(lnkPath);
+            shellLinkW = (IShellLinkW)new CShellLink();
+            try
+            {
+                ShortcutPath = lnkPath;
+                if(lnkPath != null && File.Exists(lnkPath)) Load(lnkPath);
+            }
+            catch { Dispose(); throw; }
         }
 
         ~ShellLink() { Dispose(false); }
@@ -294,15 +265,64 @@ namespace Rmemu.Platform
 
         public void Save(string lnkPath)
         {
+            ArgumentException.ThrowIfNullOrWhiteSpace(lnkPath);
             PersistFile.Save(lnkPath, true);
+            ShortcutPath = lnkPath;
         }
 
         public void Load() { Load(this.ShortcutPath); }
 
         public void Load(string lnkPath)
         {
-            this.ShortcutPath = lnkPath;
-            if(File.Exists(lnkPath)) PersistFile.Load(lnkPath, STGM_READWRITE);
+            ArgumentException.ThrowIfNullOrWhiteSpace(lnkPath);
+            PersistFile.Load(lnkPath, STGM_READ);
+            ShortcutPath = lnkPath;
+        }
+
+        // Editing a captured image keeps the original menu file closed throughout preview.
+        [ComImport, Guid("00000109-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IPersistStream
+        {
+            void GetClassID(out Guid classId);
+            [PreserveSig] int IsDirty();
+            void Load(IStream source);
+            void Save(IStream destination, [MarshalAs(UnmanagedType.Bool)] bool clearDirty);
+            void GetSizeMax(out long size);
+        }
+
+        [DllImport("shlwapi.dll", ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Interface)]
+        private static extern IStream SHCreateMemStream(byte[] initial, uint size);
+
+        internal void LoadImage(byte[] bytes)
+        {
+            ArgumentNullException.ThrowIfNull(bytes);
+            if(bytes.Length == 0) throw new InvalidDataException("快捷方式内容为空。");
+            IStream stream = SHCreateMemStream(bytes, (uint)bytes.Length) ?? throw new OutOfMemoryException();
+            try { ((IPersistStream)shellLinkW).Load(stream); }
+            finally { Marshal.FinalReleaseComObject(stream); }
+            ShortcutPath = null;
+        }
+
+        internal byte[] SaveImage()
+        {
+            IStream stream = SHCreateMemStream(null, 0) ?? throw new OutOfMemoryException();
+            try
+            {
+                ((IPersistStream)shellLinkW).Save(stream, false);
+                stream.Stat(out var info, 1);
+                byte[] bytes = new byte[checked((int)info.cbSize)];
+                stream.Seek(0, 0, IntPtr.Zero);
+                IntPtr count = Marshal.AllocCoTaskMem(sizeof(int));
+                try
+                {
+                    stream.Read(bytes, bytes.Length, count);
+                    if(Marshal.ReadInt32(count) != bytes.Length) throw new EndOfStreamException();
+                }
+                finally { Marshal.FreeCoTaskMem(count); }
+                return bytes;
+            }
+            finally { Marshal.FinalReleaseComObject(stream); }
         }
     }
 }

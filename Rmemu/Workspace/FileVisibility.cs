@@ -27,12 +27,13 @@ internal sealed class FileVisibility
     internal static FileVisibility Capture(string path) => WithHandle(path, true, static (_, current) => current);
 
     // Journal loading must also work after a menu or an entire group has been removed.
-    internal void Validate()
+    internal void Validate() => ValidateMetadata(CheckPath(Path));
+
+    internal void ValidateMetadata(Kind kind, bool creating = false)
     {
-        Kind kind = CheckPath(Path);
         bool directory = (Attributes & FileAttributes.Directory) != 0;
-        if(VolumeSerialNumber == 0 || FileId == Guid.Empty || CreationTime <= 0 || LastWriteTime <= 0 || Length < 0
-            || (directory && Length != 0) || (kind == Kind.Group && !directory) || (kind == Kind.Link && directory)
+        if((!creating && (VolumeSerialNumber == 0 || FileId == Guid.Empty)) || CreationTime <= 0 || LastWriteTime <= 0 || Length < 0
+            || (directory && Length != 0) || (kind == Kind.Group && !directory) || (kind is Kind.Link or Kind.Ini or Kind.Recipient && directory)
             || Attributes == 0 || (Attributes & ~AllowedAttributes) != 0
             || ((Attributes & FileAttributes.Normal) != 0 && Attributes != FileAttributes.Normal))
             throw new InvalidDataException("菜单文件的标识、类型或属性不受支持。已保留原状。");
@@ -82,24 +83,40 @@ internal sealed class FileVisibility
         });
     }
 
-    private enum Kind { Group, Link, SendTo }
+    internal enum Kind { Group, Link, SendTo, Ini, Recipient }
     private const FileAttributes AllowedAttributes = FileAttributes.Directory | FileAttributes.Hidden | FileAttributes.Archive
         | FileAttributes.System | FileAttributes.ReadOnly | FileAttributes.NotContentIndexed | FileAttributes.Normal;
     private static readonly char[] InvalidNameChars = IOPath.GetInvalidFileNameChars();
     [ThreadStatic] private static string fixture;
+    internal static string TestRoot => fixture;
 
     // Synchronous, thread-local fixtures only. There is no configurable production root or environment override.
     internal static void WithTestRoot(string root, Action run)
     {
         if(fixture != null || IOPath.GetDirectoryName(root) != IOPath.TrimEndingDirectorySeparator(IOPath.GetTempPath())
-            || !IOPath.GetFileName(root).StartsWith("Rmemu.FileVisibility.", StringComparison.Ordinal))
+            || !(IOPath.GetFileName(root).StartsWith("Rmemu.FileVisibility.", StringComparison.Ordinal)
+                || IOPath.GetFileName(root).StartsWith("Rmemu.Shortcut.", StringComparison.Ordinal)))
             throw new InvalidOperationException("文件测试必须使用独立的临时目录。");
         fixture = root;
         try { run(); }
         finally { fixture = null; }
     }
 
-    private static Kind CheckPath(string path)
+    internal static string MenuFolder(string scene)
+    {
+        var folder = scene switch
+        {
+            "WinX" => Environment.SpecialFolder.LocalApplicationData,
+            "SendTo" => Environment.SpecialFolder.ApplicationData,
+            _ => throw new ArgumentOutOfRangeException(nameof(scene))
+        };
+        if(fixture != null) return IOPath.Combine(fixture, scene);
+        string profile = Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify);
+        if(!IOPath.IsPathFullyQualified(profile)) throw new DirectoryNotFoundException(scene);
+        return IOPath.Combine(profile, @"Microsoft\Windows", scene);
+    }
+
+    internal static Kind CheckPath(string path, bool shortcut = false)
     {
         const string invalid = "菜单文件路径不属于可安全修改的本机 Win+X 或 SendTo 项目。";
         if(path is not { Length: >= 4 and < 32763 } || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] != '\\')
@@ -114,39 +131,48 @@ internal sealed class FileVisibility
                 throw new InvalidDataException(invalid);
         }
 
-        string winX, sendTo;
-        if(fixture != null)
-        {
-            winX = IOPath.Combine(fixture, "WinX");
-            sendTo = IOPath.Combine(fixture, "SendTo");
-        }
-        else
-        {
-            const Environment.SpecialFolderOption option = Environment.SpecialFolderOption.DoNotVerify;
-            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, option);
-            string roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, option);
-            winX = IOPath.Combine(local, @"Microsoft\Windows\WinX");
-            sendTo = IOPath.Combine(roaming, @"Microsoft\Windows\SendTo");
-        }
+        string winX = MenuFolder("WinX"), sendTo = MenuFolder("SendTo");
         string parent = IOPath.GetDirectoryName(path);
         string name = IOPath.GetFileName(path);
-        if(name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException(invalid);
-        if(parent == sendTo) return Kind.SendTo;
-        if(parent == winX) return Kind.Group;
-        if(IOPath.GetDirectoryName(parent) == winX && !IOPath.GetFileName(parent).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)
-            && name.Length > 4 && name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return Kind.Link;
+        bool ini = name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase);
+        if(parent == winX && !ini) return Kind.Group;
+        if(parent == sendTo && !shortcut && !ini) return Kind.SendTo;
+        if(parent == sendTo || (IOPath.GetDirectoryName(parent) == winX && !IOPath.GetFileName(parent).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)))
+        {
+            if(ini && shortcut) return Kind.Ini;
+            if(name.Length > 4 && name.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return Kind.Link;
+            if(shortcut && parent == sendTo && IsRecipient(name)) return Kind.Recipient;
+        }
         throw new InvalidDataException(invalid);
     }
+
+    internal static bool IsRecipient(string name) => IOPath.GetExtension(name).ToUpperInvariant()
+        is ".DESKLINK" or ".ZFSENDTOTARGET" or ".MAPIMAIL" or ".BLUETOOTH";
 
     private static T WithHandle<T>(string path, bool writable, Func<SafeFileHandle, FileVisibility, T> use)
     {
         CheckPath(path);
+        using var parents = PinParents(path);
+        using var handle = Open(path, writable, FileShare.Read);
+        var current = Read(handle, path);
+        current.Validate();
+        return use(handle, current);
+    }
+
+    private sealed class ParentHandles : Stack<SafeFileHandle>, IDisposable
+    {
+        public void Dispose() { while(TryPop(out var parent)) parent.Dispose(); }
+    }
+
+    // Callers validate the menu path first. Intermediate names for a swap are generated internally.
+    internal static IDisposable PinParents(string path)
+    {
         var drive = new DriveInfo(path[..3]);
         if(drive.DriveType != DriveType.Fixed || drive.DriveFormat is not ("NTFS" or "ReFS"))
             throw new IOException("仅支持具有稳定文件标识的本机固定磁盘。");
 
         // Open in order, without following reparse points. Keep parents pinned without delete sharing through readback.
-        var parents = new Stack<SafeFileHandle>();
+        var parents = new ParentHandles();
         try
         {
             for(int i = path.IndexOf('\\', 3); i >= 0; i = path.IndexOf('\\', i + 1))
@@ -157,26 +183,27 @@ internal sealed class FileVisibility
                 if((attributes & FileAttributes.Directory) == 0 || (attributes & ~AllowedAttributes) != 0)
                     throw new IOException("菜单上级目录包含重解析点、离线标记或不支持的属性。");
             }
-            using var handle = Open(path, writable, FileShare.Read);
-            return use(handle, Read(handle, path));
+            return parents;
         }
-        finally { while(parents.TryPop(out var parent)) parent.Dispose(); }
+        catch { parents.Dispose(); throw; }
     }
 
-    private static SafeFileHandle Open(string path, bool writable, FileShare share)
+    internal static SafeFileHandle Open(string path, bool writable, FileShare share, uint extraAccess = 0,
+        FileMode disposition = FileMode.Open, bool allowMissing = false)
     {
         const uint readData = 0x1, readAttributes = 0x80, writeAttributes = 0x100;
         const uint backupSemantics = 0x02000000, openReparsePoint = 0x00200000, openNoRecall = 0x00100000;
         // READ_DATA (LIST_DIRECTORY for folders) participates in share checks. No content is read or written.
-        var handle = CreateFileW(@"\\?\" + path, readData | readAttributes | (writable ? writeAttributes : 0), share,
-            IntPtr.Zero, FileMode.Open, backupSemantics | openReparsePoint | openNoRecall, IntPtr.Zero);
+        var handle = CreateFileW(@"\\?\" + path, readData | readAttributes | (writable ? writeAttributes : 0) | extraAccess, share,
+            IntPtr.Zero, disposition, backupSemantics | openReparsePoint | openNoRecall, IntPtr.Zero);
         if(!handle.IsInvalid) return handle;
-        var error = NativeError();
+        int code = Marshal.GetLastPInvokeError();
         handle.Dispose();
-        throw error;
+        if(allowMissing && code == 2) return null;
+        throw NativeError(code);
     }
 
-    private static FileVisibility Read(SafeFileHandle handle, string path)
+    internal static FileVisibility Read(SafeFileHandle handle, string path)
     {
         const int fileBasicInfo = 0, fileStandardInfo = 1, fileIdInfo = 18;
         if(!GetFileInformationByHandleEx(handle, fileStandardInfo, out StandardInfo standard, Marshal.SizeOf<StandardInfo>())
@@ -197,13 +224,12 @@ internal sealed class FileVisibility
             CreationTime = basic.CreationTime, LastWriteTime = basic.LastWriteTime,
             Attributes = basic.Attributes, Length = standard.EndOfFile
         };
-        value.Validate();
         return value;
     }
 
-    private static IOException NativeError()
+    internal static IOException NativeError(int? code = null)
     {
-        var cause = new Win32Exception(Marshal.GetLastPInvokeError());
+        var cause = new Win32Exception(code ?? Marshal.GetLastPInvokeError());
         return new IOException(cause.Message, cause);
     }
 

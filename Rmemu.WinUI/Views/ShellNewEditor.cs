@@ -28,6 +28,8 @@ internal static class ShellNewEditor
             TextWrapping = TextWrapping.Wrap
         });
         content.Children.Add(extension);
+        var useTemplate = new CheckBox { IsChecked = true, Content = Pick("优先使用内置模板（若有）", "Use a built-in template when available") };
+        content.Children.Add(useTemplate);
         content.Children.Add(preview);
         content.Children.Add(error);
         string check = Pick("检查扩展名", "Check extension");
@@ -48,22 +50,27 @@ internal static class ShellNewEditor
             error.IsOpen = false;
         }
         extension.TextChanged += (_, _) => Reset();
+        useTemplate.Click += (_, _) => Reset();
         dialog.PrimaryButtonClick += async (_, args) =>
         {
             var deferral = args.GetDeferral();
             try
             {
-                extension.IsEnabled = false;
+                extension.IsEnabled = useTemplate.IsEnabled = false;
                 if(pending == null)
                 {
                     args.Cancel = true;
                     string input = extension.Text;
-                    var inspected = await Task.Run(() => ShellNewRegistration.Inspect(input));
+                    bool useData = useTemplate.IsChecked == true;
+                    var inspected = await Task.Run(() => ShellNewRegistration.Inspect(input, useData));
                     if(extension.Text != input) return;
                     pending = inspected;
                     preview.Text = $"{pending.Title} ({pending.Extension})\nProgID · {pending.ProgId}\n{pending.StoragePath}\n\n" +
-                        Pick("将添加 NullFile 空字符串。新文件大小为 0 字节，可在修改记录中撤销此操作。",
-                            "NullFile will be an empty string. New files will be zero bytes. You can undo this in Change history.");
+                        (pending.TemplateLength > 0
+                            ? Pick($"写入内置模板 Data（{pending.TemplateLength} 字节）。不下载文件。可在操作历史中撤销。",
+                                $"Write the embedded Data template ({pending.TemplateLength} bytes). No download. Undo is available in History.")
+                            : Pick("将添加 NullFile 空字符串。新文件大小为 0 字节，可在修改记录中撤销此操作。",
+                                "NullFile will be an empty string. New files will be zero bytes. You can undo this in Change history."));
                     preview.Visibility = Visibility.Visible;
                     dialog.PrimaryButtonText = Pick("添加模板", "Add template");
                     error.IsOpen = false;
@@ -79,7 +86,7 @@ internal static class ShellNewEditor
             }
             finally
             {
-                extension.IsEnabled = true;
+                extension.IsEnabled = useTemplate.IsEnabled = true;
                 deferral.Complete();
             }
         };

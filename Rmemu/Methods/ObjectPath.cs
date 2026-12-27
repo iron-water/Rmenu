@@ -1,5 +1,4 @@
-﻿using Rmemu.Platform;
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -9,8 +8,6 @@ namespace Rmemu.Methods
 {
     static class ObjectPath
     {
-        /// <summary>路径类型</summary>
-        public enum PathType { File, Directory, Registry }
         private const string RegAppPath = @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths";
         private const string ShellExecuteCommand = "mshta vbscript:createobject(\"shell.application\").shellexecute(\"";
 
@@ -24,7 +21,7 @@ namespace Rmemu.Methods
         public static bool GetFullFilePath(string fileName, out string fullPath)
         {
             fullPath = null;
-            if(fileName.IsNullOrWhiteSpace()) return false;
+            if(string.IsNullOrWhiteSpace(fileName)) return false;
 
             foreach(string name in new[] { fileName, $"{fileName}.exe" })
             {
@@ -54,7 +51,7 @@ namespace Rmemu.Methods
         /// <returns>成功提取返回现有文件路径，否则返回值为null</returns>
         public static string ExtractFilePath(string command)
         {
-            if(command.IsNullOrWhiteSpace()) return null;
+            if(string.IsNullOrWhiteSpace(command)) return null;
             if(FilePathDic.TryGetValue(command, out string cachedPath)) return cachedPath;
             else
             {
@@ -82,7 +79,7 @@ namespace Rmemu.Methods
                 }
 
                 string[] strs = Array.FindAll(partCmd.Split(IllegalChars), str
-                    => IgnoreCommandParts.Any(part => !part.Equals(str.Trim()))).Reverse().ToArray();
+                    => !IgnoreCommandParts.Contains(str.Trim())).Reverse().ToArray();
 
                 foreach(string str1 in strs)
                 {
@@ -132,46 +129,6 @@ namespace Rmemu.Methods
             if(fileName == null) return string.Empty;
             Array.ForEach(IllegalChars, c => fileName = fileName.Replace(c.ToString(), ""));
             return new string(fileName.Where(c => !char.IsControl(c) && c != '\\' && c != ':').ToArray());
-        }
-
-        /// <summary>判断文件或文件夹或注册表项是否存在</summary>
-        /// <param name="path">文件或文件夹或注册表项路径</param>
-        /// <param name="type">路径类型</param>
-        /// <returns>目标路径存在返回true，否则返回false</returns>
-        public static bool ObjectPathExist(string path, PathType type)
-        {
-            switch(type)
-            {
-                case PathType.File:
-                    return File.Exists(path);
-                case PathType.Directory:
-                    return Directory.Exists(path);
-                case PathType.Registry:
-                    return RegistryEx.GetRegistryKey(path) != null;
-                default:
-                    return false;
-            }
-        }
-
-        /// <summary>获取带序号的新路径</summary>
-        /// <param name="oldPath">目标路径</param>
-        /// <param name="type">路径类型</param>
-        /// <returns>如果目标路径不存在则返回目标路径，否则返回带序号的新路径</returns>
-        public static string GetNewPathWithIndex(string oldPath, PathType type, int startIndex = -1)
-        {
-            string newPath;
-            string dirPath = type == PathType.Registry ? RegistryEx.GetParentPath(oldPath) : Path.GetDirectoryName(oldPath);
-            string name = type == PathType.Registry ? RegistryEx.GetKeyName(oldPath) : Path.GetFileNameWithoutExtension(oldPath);
-            string extension = type == PathType.Registry ? "" : Path.GetExtension(oldPath);
-
-            do
-            {
-                newPath = $@"{dirPath}\{name}";
-                if(startIndex > -1) newPath += startIndex;
-                newPath += extension;
-                startIndex++;
-            } while(ObjectPathExist(newPath, type));
-            return newPath;
         }
     }
 }

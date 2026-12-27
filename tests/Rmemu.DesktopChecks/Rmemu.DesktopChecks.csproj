@@ -1,15 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net11.0-windows</TargetFramework>
-    <UseWindowsForms>true</UseWindowsForms>
+    <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
-    <PublishAot>false</PublishAot>
-    <PublishTrimmed>false</PublishTrimmed>
+    <RunWorkingDirectory>$(MSBuildStartupDirectory)</RunWorkingDirectory>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../Rmemu/Rmemu.csproj" />
+    <!-- Build the real app. Its XBF, PRI and native runtime must stay beside its own apphost. -->
+    <ProjectReference Include="../../Rmemu.WinUI/Rmemu.WinUI.csproj" SetPlatform="Platform=x64"
+                      ReferenceOutputAssembly="false" Private="false" OutputItemType="WinUiHost" />
+    <None Include="../Rmemu.WinUI.DesktopChecks/check.ps1;../Rmemu.WinUI.DesktopChecks/isolated-copy.ps1"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="RecordWinUiHost" AfterTargets="Build">
+    <Error Condition="'@(WinUiHost)' == ''" Text="Missing WinUI build output." />
+    <WriteLinesToFile File="$(TargetDir)WinUiHost.txt" Lines="@(WinUiHost->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
 </Project>

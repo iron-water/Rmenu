@@ -22,7 +22,7 @@ namespace Rmemu.Platform
         public void LoadStringBuilder(StringBuilder sb)
         {
             RootDic.Clear();
-            if(sb.ToString().IsNullOrWhiteSpace()) return;
+            if(string.IsNullOrWhiteSpace(sb.ToString())) return;
             List<string> lines = sb.ToString().Split(new[] { "\r\n", "\n" },
                 StringSplitOptions.RemoveEmptyEntries).ToList();//拆分为行
             //Trim() 返回新串，必须写回列表，否则行首缩进的节名/键名会解析失败。

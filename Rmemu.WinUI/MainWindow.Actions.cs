@@ -18,9 +18,11 @@ namespace Rmemu.WinUI;
 
 public sealed partial class MainWindow
 {
+    private string verifiedMessage;
     private async Task WithActionAsync(Func<Task<bool>> command)
     {
         if(Busy || !pages.Owns(visit) || checking) return;
+        verifiedMessage = null;
         bool committed = false;
         string error = null;
         var turn = visit;
@@ -33,6 +35,7 @@ public sealed partial class MainWindow
             working = false;
             Tools.IsHitTestVisible = Rows.IsEnabled = true;
         }
+        var message = verifiedMessage;
         if(!pages.Owns(turn) || restarting) return;
         if(!committed && error == null) return;
         var refreshed = ReloadAsync();
@@ -40,7 +43,7 @@ public sealed partial class MainWindow
         await refreshed;
         if(!pages.Owns(refreshedTurn)) return;
         if(error != null) Tell(error, InfoBarSeverity.Error);
-        else if(lastLoadError == null) Tell(Pick("更改已回读验证。可在操作历史中查看。", "Change verified. Review it in History."), InfoBarSeverity.Success);
+        else if(lastLoadError == null) Tell(message ?? Pick("更改已回读验证。可在操作历史中查看。", "Change verified. Review it in History."), InfoBarSeverity.Success);
     }
 
     private bool StillCurrent(MenuEntry row) => visibleRows.Any(candidate => ReferenceEquals(candidate, row));
@@ -83,7 +86,7 @@ public sealed partial class MainWindow
         string scope = entry.Action == "special" && Path.IsPathFullyQualified(entry.Source)
             ? Pick("只切换此项目的隐藏属性。不会打开或改写快捷方式。", "Only the Hidden attribute changes. The shortcut will not be opened or rewritten.")
             : Pick("更改会应用到这个注册位置，可能影响其他使用它的菜单。", "This changes the registration and may affect other menus that share it.");
-        if(!await ConfirmAsync(verb + " · " + entry.Title, entry.Subtitle + "\n\n" + entry.Source + "\n\n" + scope, verb)) return false;
+        if(checking ? !IsFixtureToggle(entry) : !await ConfirmAsync(verb + " · " + entry.Title, entry.Subtitle + "\n\n" + entry.Source + "\n\n" + scope, verb)) return false;
         if(!StillCurrent(entry)) throw new InvalidOperationException(AppString.W("KeyChangedElsewhere"));
         await Task.Run(() => MenuWorkspace.Toggle(entry));
         return true;
@@ -120,8 +123,17 @@ public sealed partial class MainWindow
         var token = visit.Token;
         await SourceActions.AppendAsync(panel, entry, token);
         bool managesBlocks = current.Scene is "GuidBlocked" or "Modern";
-        var (children, editable, block, removal) = await Task.Run(() => (
-            CascadeCatalog.Expand(entry, token),
+        RecipientIcon recipient = current.Scene == "SendTo" && FileVisibility.IsRecipient(entry.Source)
+            ? await Task.Run(() => RecipientIcon.Read(entry.Source), token) : null;
+        if(recipient != null)
+        {
+            panel.Children.Add(Plain(Pick("此文件类型共用的图标", "Shared file type icon") + "\n" + recipient.Location + "\n" + recipient.Storage));
+            if(!recipient.Writable) panel.Children.Add(Plain(recipient.SystemWide
+                ? Pick("请以管理员身份重新打开后编辑系统图标。", "Restart as administrator to edit a system icon.")
+                : Pick("请在普通用户窗口编辑个人图标。", "Edit this icon in a standard user window.")));
+        }
+        var (children, hasSubmenu, editable, block, removal) = await Task.Run(() => (
+            CascadeCatalog.Expand(entry, token), CascadeCatalog.HasSubmenu(entry),
             string.IsNullOrEmpty(entry.ReadOnlyReason) && (entry.Action == "rule-edit" || CommandEditor.CanEdit(entry)),
             managesBlocks ? BlockedCatalog.Prepare(entry) : null,
             RegistrationRemoval.Prepare(entry)), token);
@@ -131,9 +143,16 @@ public sealed partial class MainWindow
             Content = new ScrollViewer { Content = panel, MaxHeight = 420 },
             CloseButtonText = Pick("关闭", "Close"), DefaultButton = ContentDialogButton.Close
         };
-        if(children.Count > 0) dialog.PrimaryButtonText = Pick($"子菜单 ({children.Count})", $"Submenu ({children.Count})");
+        bool menuFile = current.Scene is "SendTo" or "WinX" && SpecialCatalog.IsMenuFile(entry);
+        Guid? labelId = entry.Target?.HandlerId;
+        if(entry.Id.StartsWith("uwp:", StringComparison.Ordinal) && Guid.TryParse(entry.Id[4..], out Guid parsed)) labelId = parsed;
+        bool canLabel = labelId.HasValue && labelId != Guid.Empty && !ChangeHistory.IsElevated;
+        if(children.Count > 0 || hasSubmenu) dialog.PrimaryButtonText = Pick($"子菜单 ({children.Count})", $"Submenu ({children.Count})");
+        else if(menuFile) dialog.PrimaryButtonText = Pick("管理…", "Manage…");
+        else if(canLabel) dialog.PrimaryButtonText = Pick("编辑字典名称和图标…", "Edit label and icon…");
         else if(editable) dialog.PrimaryButtonText = Pick("编辑", "Edit");
         if(!string.IsNullOrEmpty(block)) dialog.SecondaryButtonText = Pick("管理屏蔽", "Manage block");
+        else if(recipient is { Writable: true }) dialog.SecondaryButtonText = Pick("编辑类型图标…", "Edit type icon…");
         else if(removal != null) dialog.SecondaryButtonText = Pick("删除登记…", "Remove…");
         var answer = await dialog.ShowInWindowAsync();
         if(!StillCurrent(entry)) return false;
@@ -143,6 +162,21 @@ public sealed partial class MainWindow
             await Task.Run(() => BlockedCatalog.Apply(entry));
             return true;
         }
+        if(answer == ContentDialogResult.Secondary && recipient is { Writable: true })
+        {
+            var input = new TextBox { Header = Pick("本地图标路径和索引", "Local icon path and index"), Text = recipient.Location, MaxLength = 2048 };
+            var editor = new ContentDialog
+            {
+                Title = Pick("编辑文件类型图标", "Edit file type icon"), XamlRoot = Root.XamlRoot, Content = input,
+                PrimaryButtonText = Pick("检查", "Review"), CloseButtonText = Pick("取消", "Cancel")
+            };
+            if(await editor.ShowInWindowAsync() != ContentDialogResult.Primary || !StillCurrent(entry)) return false;
+            string value = input.Text.Trim();
+            string scope = recipient.SystemWide ? Pick("所有用户", "All users") : Pick("当前用户", "Current user");
+            if(!await ConfirmAsync(scope + Pick(" · 更改该类型所有文件的图标？", " · Change the icon for every file of this type?"),
+                $"{recipient.Storage}\n{recipient.Location}\n→ {value}", Pick("更改", "Change")) || !StillCurrent(entry)) return false;
+            return await Task.Run(() => recipient.Apply(value));
+        }
         if(answer == ContentDialogResult.Secondary && removal != null)
         {
             if(!await ConfirmAsync(entry.Title, removal, Pick("删除登记", "Remove registration")) || !StillCurrent(entry)) return false;
@@ -150,7 +184,17 @@ public sealed partial class MainWindow
             return true;
         }
         if(answer != ContentDialogResult.Primary) return false;
-        if(children.Count > 0) return await BrowseChildrenAsync(entry, children);
+        if(children.Count > 0 || hasSubmenu) return await BrowseChildrenAsync(entry, children);
+        if(menuFile) return await ShortcutEditor.ShowAsync(Root.XamlRoot, current.Scene, entry.Source);
+        if(canLabel)
+        {
+            if(await PreferencesView.EditGuidAsync(Root.XamlRoot, labelId.Value, entry.Title))
+            {
+                verifiedMessage = Pick("用户字典已更新。未更改系统菜单。", "Dictionary updated. System menus are unchanged.");
+                return true;
+            }
+            return false;
+        }
         if(!editable) return false;
         return entry.Action == "rule-edit" ? await RuleEditor.EditAsync(Root.XamlRoot, entry) : await CommandEditor.EditAsync(Root.XamlRoot, entry);
     }
@@ -183,7 +227,7 @@ public sealed partial class MainWindow
         open.Click += (_, _) =>
         {
             if(checking || open.Tag is not Uri address) return;
-            try { ExternalProgram.OpenWebUrl(address.AbsoluteUri); flyout.Hide(); }
+            try { ShellActions.OpenWebUrl(address.AbsoluteUri); flyout.Hide(); }
             catch(Exception ex) { info.Text = ex.Message; }
         };
         button.Flyout = flyout;
@@ -205,7 +249,7 @@ public sealed partial class MainWindow
         {
             string directory = SpecialCatalog.MenuFolder(current.Scene);
             if(!Directory.Exists(directory)) throw new DirectoryNotFoundException(directory);
-            ExternalProgram.OpenDirectory(directory);
+            ShellActions.OpenDirectory(directory);
         }
         catch(Exception ex) { Tell(ex.Message, InfoBarSeverity.Error); }
     }
@@ -236,12 +280,13 @@ public sealed partial class MainWindow
         return true;
     }
 
-    private void Restart(bool classic, bool elevated)
+    private void ManageShortcutsClick(object sender, RoutedEventArgs args) => _ = WithActionAsync(() =>
+        ShortcutEditor.ShowAsync(Root.XamlRoot, current.Scene));
+
+    private void Restart(bool elevated)
     {
         if(checking || restarting) return;
-        var route = routes[current.Scene];
-        var args = classic && route.ClassicGroup != -1 ? new[] { route.ClassicGroup.ToString(CultureInfo.InvariantCulture), route.ClassicIndex.ToString(CultureInfo.InvariantCulture) } : Array.Empty<string>();
-        if(!SingleInstance.StartSibling(classic, elevated, args)) throw new IOException(Pick("无法启动目标窗口。", "Could not start the requested window."));
+        if(!ShellActions.StartReplacement(elevated)) throw new IOException(Pick("无法启动目标窗口。", "Could not start the requested window."));
         restarting = true;
         Close();
     }
@@ -253,26 +298,22 @@ public sealed partial class MainWindow
                  "Explorer windows will close and ongoing file operations may be interrupted. Save your work first."),
             Pick("重启", "Restart")))
         {
-            await Task.Run(ExternalProgram.RestartExplorer);
+            await Task.Run(ShellActions.RestartExplorer);
             Tell(Pick("已请求重启资源管理器。", "File Explorer restart requested."));
         }
         return false;
     });
 
-    private void ClassicClick(object sender, RoutedEventArgs args) => _ = SwitchHostAsync(true);
-    private void ElevateClick(object sender, RoutedEventArgs args) => _ = SwitchHostAsync(false);
-
-    private async Task SwitchHostAsync(bool classic)
+    private async void ElevateClick(object sender, RoutedEventArgs args)
     {
         if(Busy || checking || restarting) return;
         if(Updater.IsUpdating) { Tell(AppString.W("UpdateBusy")); return; }
         try
         {
             working = true;
-            if(await ConfirmAsync(classic ? Classic.Text : Elevate.Text,
-                classic ? Pick("当前窗口将关闭，兼容入口使用同一配置目录。", "Close this window and continue with the same configuration in compatibility mode.")
-                        : Pick("Windows 将请求管理员权限。提升权限后使用受保护的恢复记录。", "Windows will request administrator permission. Elevated operations use the protected journal."),
-                Pick("继续", "Continue"))) Restart(classic, !classic);
+            if(await ConfirmAsync(Elevate.Text,
+                Pick("Windows 将请求管理员权限。提升权限后使用受保护的恢复记录。", "Windows will request administrator permission. Elevated operations use the protected journal."),
+                Pick("继续", "Continue"))) Restart(true);
         }
         catch(Win32Exception ex) when(ex.NativeErrorCode == 1223) { }
         catch(Exception ex) { Tell(ex.Message, InfoBarSeverity.Error); }

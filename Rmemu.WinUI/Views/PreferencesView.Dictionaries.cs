@@ -10,7 +10,6 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.Windows.Storage.Pickers;
 using Rmemu.Methods;
 using Rmemu.Platform;
-using Rmemu.Ui;
 using static Rmemu.WinUI.Texts;
 using Templates = Rmemu.Properties.Resources;
 
@@ -41,6 +40,9 @@ public sealed partial class PreferencesView
             Pick("自定义规则放在 User 目录。在线更新会替换 Web 目录的内容。语言文件单独保存在 Languages 目录。",
                 "Save custom rules in User. Updates replace the files in Web. Language files are stored separately in Languages."));
         Heading(Pick("查看与编辑", "View and edit"));
+        Row(Pick("扩展名称和图标", "Extension names and icons"),
+            Command(Pick("按 GUID 编辑", "Edit by GUID"), ChooseGuidAsync),
+            Pick("使用菜单详情中的 GUID 自定义显示名称和图标。", "Use a GUID from menu details to customize its name and icon."));
         string label = Pick("字典类型", "Dictionary");
         var selection = Choice(label, templates.Select(item => item.Title).ToArray(), 0);
         Row(label, selection);
@@ -138,19 +140,17 @@ public sealed partial class PreferencesView
         SelectTemplate();
     }
 
-    private const int DictionarySizeLimit = 4 * 1024 * 1024;
-
     private static string ReadDictionaryFile(string path)
     {
         RejectLink(path);
-        if (new FileInfo(path).Length > DictionarySizeLimit) throw new InvalidDataException(Pick("字典超过 4 MB。", "Dictionary exceeds 4 MB."));
+        if (new FileInfo(path).Length > UAWebClient.DictionarySizeLimit) throw new InvalidDataException(Pick("字典超过 4 MB。", "Dictionary exceeds 4 MB."));
         return File.ReadAllText(path, EncodingType.GetType(path));
     }
 
     private async Task SaveTextAsync(string directory, string file, string contents, string root)
     {
         contents = contents.ReplaceLineEndings("\r\n");
-        if (string.IsNullOrWhiteSpace(contents) || contents.Contains('\0') || Encoding.Unicode.GetByteCount(contents) + 2 > DictionarySizeLimit)
+        if (!UAWebClient.IsValidText(contents))
             throw new InvalidDataException(Pick("内容为空、含空字符或超过 4 MB。", "The text is empty, contains a null character or exceeds 4 MB."));
         string extension = Path.GetExtension(file);
         var picker = new FileSavePicker(XamlRoot.ContentIslandEnvironment.AppWindowId)

@@ -45,8 +45,9 @@ internal sealed partial class CommandEditorSession
         bool? gray = Marker(before, "ShowAsDisabledIfHidden");
         if(WinOsVersion.Current < WinOsVersion.Win10_1703 || gray == false && entry?.Enabled == false && !CanNormalizeHidden(flags))
             gray = null;
-        return new CommandEditorOptions(location, Marker(before, "Extended"), Marker(before, "OnlyInBrowserWindow"),
-            Marker(before, "NoWorkingDirectory"), IsNew ? true : Marker(before, "NeverDefault"),
+        return new CommandEditorOptions(IsChild ? null : location, IsChild ? null : Marker(before, "Extended"),
+            IsChild ? null : Marker(before, "OnlyInBrowserWindow"), Marker(before, "NoWorkingDirectory"),
+            IsChild ? null : IsNew ? true : Marker(before, "NeverDefault"),
             Marker(before, "HasLUAShield"), gray, Separator(BeforeSeparator), Separator(AfterSeparator));
     }
 
@@ -91,8 +92,8 @@ internal sealed partial class CommandEditorSession
                 _ => throw new ArgumentException(AppString.W("SnapshotValuesBad"), nameof(options))
             });
         }
-        CheckEditable(!IsNew || options.NeverDefault == true);
-        SetMarker("NeverDefault", IsNew ? false : Options.NeverDefault, options.NeverDefault);
+        CheckEditable(!IsNew || IsChild || options.NeverDefault == true);
+        SetMarker("NeverDefault", IsNew && !IsChild ? false : Options.NeverDefault, options.NeverDefault);
         SetMarker("Extended", Options.OnlyWithShift, options.OnlyWithShift);
         SetMarker("OnlyInBrowserWindow", Options.OnlyInExplorer, options.OnlyInExplorer);
         SetMarker("NoWorkingDirectory", Options.NoWorkingDirectory, options.NoWorkingDirectory);

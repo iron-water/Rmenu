@@ -1,16 +1,13 @@
-using Rmemu.Ui;
-using Rmemu.Platform;
 using Microsoft.Win32;
-using Rmemu.Controls;
 using Rmemu.Methods;
+using Rmemu.Platform;
+using Rmemu.Workspace;
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Xml;
-using System.Windows.Forms;
 
 [assembly: System.Runtime.Versioning.SupportedOSPlatform("windows7.0")]
 
@@ -23,12 +20,15 @@ internal static partial class Program
     private static int Main(string[] args)
     {
         if(args.Length == 0) return RunIsolated();
-        Directory.CreateDirectory(System.IO.Path.Combine(AppContext.BaseDirectory, "Config"));
-        Application.SetHighDpiMode(HighDpiMode.SystemAware);
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
+        // Child operations (including undo) are only valid in the temporary copy created below.
+        string home = System.IO.Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        if(!string.Equals(home, Environment.GetEnvironmentVariable("RMEMU_REGRESSION_HOME"), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Run the regression runner without child arguments to create an isolated workspace.");
+        string config = System.IO.Path.Combine(home, "Config");
+        Directory.CreateDirectory(config);
+        if(!string.Equals(config, AppConfig.ConfigDir, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The temporary configuration directory is not writable.");
         AppString.LoadStrings();
-        FluentTheme.Initialize();
         if(args[0] == "--undo-child")
         {
             bool restored = ChangeHistory.TryUndoLast(out string restoreError);
@@ -54,15 +54,15 @@ internal static partial class Program
             if(args.Length != 2 || !args[1].StartsWith(@"HKEY_CURRENT_USER\Software\Rmemu.Regression\", StringComparison.Ordinal)) return 1;
             return ChangeHistory.TrySetRegistryValue("concurrent child fixture", args[1], "Value", "child", RegistryValueKind.String, out _) ? 0 : 1;
         }
+        if(args[0] != "--isolated") throw new ArgumentException("Unknown regression argument.");
         try
         {
+            CoreIsHeadless();
             TrustedRecoveryStoreRejectsUntrustedMetadata();
             ElevatedHistoryIgnoresUserControlledJournal();
-            BindingDoesNotWrite();
-            NumericRuleBindingDoesNotWrite();
-            IniRuleBindingDoesNotWrite();
-            StringRuleLabelBindingDoesNotWrite();
-            SettingsBindingDoesNotPersistConfiguration();
+            CatalogReadDoesNotWrite();
+            RuleReadsAndExplicitEdits();
+            SettingsReadDoesNotPersistConfiguration();
             VisibilityUndoPreservesData();
             RegistrySecurityIsPreservedByUndoAndMoves();
             ExternalChangesPreventUndo();
@@ -73,6 +73,7 @@ internal static partial class Program
             EnablingPreservesOtherCommandFlags();
             FailedApplyRollsBackCompletedWrites();
             JournalFailureRollsBackChangeAndUndo();
+            ElevatedRejectedStagingFileIsPreserved();
             CreatedAncestorsAreRemovedByUndo();
             DisabledAppearanceStillNormalizesMarkers();
             SnapshotLimitsPreventMutation();
@@ -85,7 +86,7 @@ internal static partial class Program
             UnpackagedScannerRequiresRegisteredInprocClass();
             SingleInstanceReservesStartupBeforeWindowCreation();
             InvalidJournalIsPreserved();
-            RunDeletionAndIconRegressions();
+            RunDeletionAndBackupRegressions();
             RunGuardAndScopeRegressions();
             Rmemu.Regression.ShellTargetChecks.Run();
             Rmemu.Regression.CommandEditorChecks.Run();
@@ -95,6 +96,8 @@ internal static partial class Program
             Rmemu.Regression.BlockedCatalogChecks.Run();
             Rmemu.Regression.CascadeChecks.Run();
             Rmemu.Regression.FileVisibilityChecks.Run();
+            Rmemu.Regression.ShortcutTransactionChecks.Run();
+            Rmemu.Regression.ShortcutMenuChecks.Run();
             Rmemu.Regression.CatalogChecks.Run();
             Rmemu.Regression.ApplicationRegistrationChecks.Run();
             Rmemu.Regression.RemovalChecks.Run();
@@ -104,10 +107,10 @@ internal static partial class Program
             Rmemu.Regression.ShellNewOrderChecks.Run();
             Rmemu.Regression.SpecialChecks.Run();
             WorkspaceRegressions();
-            RunMotionRegressions();
-            WindowSizerResizesBorderlessForms();
+            Rmemu.Regression.MigrationChecks.Run();
+            // This intentionally invalidates the parent process journal. It must be the last writer.
             PersistedJournalSurvivesProcessRestart();
-            Console.WriteLine("PASS all isolated registry regression scenarios");
+            Console.WriteLine("PASS all isolated core regression scenarios");
             return 0;
         }
         catch(Exception exception)
@@ -117,7 +120,7 @@ internal static partial class Program
         }
         finally
         {
-            DeleteFixtureTree(Registry.CurrentUser, Fixture);
+            Registry.CurrentUser.DeleteSubKeyTree(Fixture, throwOnMissingSubKey: false);
             if(ChangeHistory.IsElevated && AppConfig.ConfigDir.StartsWith(System.IO.Path.GetTempPath(), StringComparison.OrdinalIgnoreCase))
             {
                 string leaf = System.IO.Path.GetDirectoryName(ChangeHistory.StoragePath);
@@ -129,18 +132,6 @@ internal static partial class Program
             }
         }
     }
-
-        private static void DeleteFixtureTree(RegistryKey parent, string path)
-        {
-            string name = path.Substring(path.LastIndexOf('\\') + 1);
-            using(var key = parent.OpenSubKey(name, RegistryKeyPermissionCheck.ReadWriteSubTree, System.Security.AccessControl.RegistryRights.FullControl))
-            {
-                if(key == null) return;
-                foreach(string child in key.GetSubKeyNames()) DeleteFixtureTree(key, child);
-            }
-            parent.DeleteSubKey(name, false);
-        }
-
 
     private static string FindRepositoryRoot()
     {
@@ -158,6 +149,7 @@ internal static partial class Program
             foreach(string file in Directory.GetFiles(AppContext.BaseDirectory))
                 File.Copy(file, System.IO.Path.Combine(directory, System.IO.Path.GetFileName(file)));
             ProcessStartInfo start = new ProcessStartInfo(System.IO.Path.Combine(directory, "Rmemu.Regression.exe"), "--isolated") { UseShellExecute = false };
+            start.Environment["RMEMU_REGRESSION_HOME"] = directory;
             //隔离副本在临时目录，仓库根（languages/ 与 Rmemu.sln）只能靠环境变量告知。
             string repoRoot = FindRepositoryRoot();
             if(repoRoot != null) start.Environment["RMEMU_REPO_ROOT"] = repoRoot;
@@ -170,7 +162,7 @@ internal static partial class Program
         finally { Directory.Delete(directory, true); }
     }
 
-    private static ShellItem NewVerb(string name)
+    private static ShellTarget NewVerb(string name)
     {
         using(var key = Registry.CurrentUser.CreateSubKey(Fixture + @"\shell\" + name))
         {
@@ -179,34 +171,27 @@ internal static partial class Program
             key.SetValue("OriginalMulti", new[] { "甲", "beta" }, RegistryValueKind.MultiString);
             using(var command = key.CreateSubKey("command")) command.SetValue("", "notepad.exe \"%1\"");
         }
-        return new ShellItem(Path + @"\shell\" + name);
+        return new ShellTarget(Path + @"\shell\" + name);
     }
 
-    private static void BindingDoesNotWrite()
+    private static void CatalogReadDoesNotWrite()
     {
         int before = ChangeHistory.Entries.Count;
-        using(var item = NewVerb("Bind"))
-        using(var host = new MyListBox())
-        using(var list = new MyList(host))
-        {
-            list.AddItem(item);
-            Check(item.ChkVisible.Checked, "binding reads existing enabled state");
-            Check(Registry.GetValue(item.RegPath, "LegacyDisable", null) == null && Registry.GetValue(item.RegPath, "ProgrammaticAccessOnly", null) == null,
-                "binding does not write visibility values");
-            Check(ChangeHistory.Entries.Count == before, "binding does not create a change entry");
-        }
+        var item = NewVerb("Bind");
+        var original = ChangeHistory.CaptureSnapshot(item.RegPath);
+        var row = ShellCatalog.Load("CustomRegPath", Path, default).Single(entry => entry.Source == item.RegPath);
+        Check(row.Enabled == true && row.CanToggle && row.Target.ReadVisibility(), "catalog reads existing enabled state");
+        Check(ChangeHistory.SameRuleTemplate(original, ChangeHistory.CaptureSnapshot(item.RegPath)), "loading the catalog preserves the entire verb");
+        Check(ChangeHistory.Entries.Count == before, "loading the catalog does not create a change entry");
     }
 
     private static void VisibilityUndoPreservesData()
     {
-        string path;
-        using(var item = NewVerb("Visibility"))
-        {
-            path = item.RegPath;
-            Check(ChangeHistory.TryChangeVisibility(item, false, out bool actual, out string error) && !actual, "disable succeeds: " + error);
-            Check(!ChangeHistory.ReadVisibility(item), "read back confirms disabled state");
-        }
-        Check(ChangeHistory.TryUndoLast(out string undoError), "undo works after item disposal: " + undoError);
+        var item = NewVerb("Visibility");
+        string path = item.RegPath;
+        Check(ChangeHistory.TrySetShellVisibility(item, true, false, out bool actual, out string error) && !actual, "disable succeeds: " + error);
+        Check(!item.ReadVisibility(), "read back confirms disabled state");
+        Check(ChangeHistory.TryUndoLast(out string undoError) && new ShellTarget(path).ReadVisibility(), "undo restores enabled state: " + undoError);
         Check(Registry.GetValue(path, "LegacyDisable", null) == null && Registry.GetValue(path, "ProgrammaticAccessOnly", null) == null,
             "undo restores absent visibility values");
         Check(((byte[])Registry.GetValue(path, "OriginalBinary", null)).SequenceEqual(new byte[] { 0, 1, 127, 255 }), "undo preserves binary data");
@@ -216,16 +201,14 @@ internal static partial class Program
 
     private static void ExternalChangesPreventUndo()
     {
-        using(var item = NewVerb("Conflict"))
-        {
-            Check(ChangeHistory.TryChangeVisibility(item, false, out _, out string error), "prepare conflict scenario: " + error);
-            Registry.SetValue(item.RegPath, "ExternalChange", "keep me");
-            Check(!ChangeHistory.TryUndoLast(out string refusal) && refusal.Contains("其他"), "undo refuses external registry changes");
-            Check((string)Registry.GetValue(item.RegPath, "ExternalChange", null) == "keep me" && !ChangeHistory.ReadVisibility(item),
-                "refused undo preserves external data and disabled state");
-            using(var key = Registry.CurrentUser.OpenSubKey(Fixture + @"\shell\Conflict", true)) key.DeleteValue("ExternalChange");
-            Check(ChangeHistory.TryUndoLast(out _), "undo succeeds after caller resolves conflict");
-        }
+        var item = NewVerb("Conflict");
+        item.SetVisibility(true, false);
+        Registry.SetValue(item.RegPath, "ExternalChange", "keep me");
+        Check(!ChangeHistory.TryUndoLast(out string refusal) && refusal.Contains(AppString.W("UndoConflict")), "undo refuses external registry changes");
+        Check((string)Registry.GetValue(item.RegPath, "ExternalChange", null) == "keep me" && !item.ReadVisibility(),
+            "refused undo preserves external data and disabled state");
+        using(var key = Registry.CurrentUser.OpenSubKey(Fixture + @"\shell\Conflict", true)) key.DeleteValue("ExternalChange");
+        Check(ChangeHistory.TryUndoLast(out _) && item.ReadVisibility(), "undo succeeds after caller resolves conflict");
     }
 
     private static void ExtensionMoveIsReversible()
@@ -239,10 +222,11 @@ internal static partial class Program
         }
         string original = @"HKEY_CURRENT_USER\" + relative;
         string disabled = original.Replace("\\ContextMenuHandlers\\", "\\-ContextMenuHandlers\\");
-        using(var item = new ShellExItem(id, original))
-            Check(ChangeHistory.TryChangeVisibility(item, false, out bool actual, out string error) && !actual, "extension disable moves registration: " + error);
+        var item = new ShellTarget(original, id);
+        Check(ChangeHistory.TrySetShellVisibility(item, true, false, out bool actual, out string error) && !actual,
+            "extension disable moves registration: " + error);
         Check(Registry.GetValue(original, "", null) == null && (int)Registry.GetValue(disabled, "Preserve", null) == 42, "extension move preserves original content");
-        Check(ChangeHistory.TryUndoLast(out string undoError), "extension undo works after disposal: " + undoError);
+        Check(ChangeHistory.TryUndoLast(out string undoError) && item.ReadVisibility(), "extension undo restores visibility: " + undoError);
         Check((int)Registry.GetValue(original, "Preserve", null) == 42 && Registry.GetValue(disabled, "", null) == null, "extension undo restores source and removes disabled copy");
     }
 
@@ -291,17 +275,16 @@ internal static partial class Program
         ChangeHistory.Changed += handler;
         try
         {
-            using(var item = NewVerb("NoOp"))
-            {
-                item.ItemVisible = true;
-                Check(ChangeHistory.TryChangeVisibility(item, true, out bool actual, out string error) && actual, "same visibility is successful: " + error);
-                Check(Registry.GetValue(item.RegPath, "LegacyDisable", null) == null, "same visibility does not add marker values");
-            }
+            var item = NewVerb("NoOp");
+            Check(ChangeHistory.TrySetShellVisibility(item, true, true, out bool actual, out string error) && actual,
+                "same visibility is successful: " + error);
+            Check(Registry.GetValue(item.RegPath, "LegacyDisable", null) == null, "same visibility does not add marker values");
             Guid id = Guid.NewGuid();
             string relative = Fixture + @"\shellex\ContextMenuHandlers\NoOp";
             using(var key = Registry.CurrentUser.CreateSubKey(relative)) key.SetValue("", id.ToString("B"));
-            using(var extension = new ShellExItem(id, @"HKEY_CURRENT_USER\" + relative)) extension.ItemVisible = true;
-            Check(Registry.GetValue(@"HKEY_CURRENT_USER\" + relative, "", null) != null, "same extension visibility does not move registration");
+            var extension = new ShellTarget(@"HKEY_CURRENT_USER\" + relative, id);
+            extension.SetVisibility(true, true);
+            Check(extension.Resolve() == (extension.RegPath, true), "same extension visibility does not move registration");
             Check(ChangeHistory.Entries.Count == entries && notifications == 0, "no-op toggles do not journal or notify");
             string absent = Path + @"\NeverCreated";
             Check(ChangeHistory.TrySetRegistryValue("absent delete", absent, "Missing", null, RegistryValueKind.String, out _), "deleting absent value succeeds");
@@ -312,22 +295,19 @@ internal static partial class Program
 
     private static void StaleRegistrationsAreNotRecreated()
     {
-        using(var item = NewVerb("Deleted"))
-        {
-            Registry.CurrentUser.DeleteSubKeyTree(Fixture + @"\shell\Deleted");
-            Check(!ChangeHistory.TryChangeVisibility(item, false, out _, out string error) && error != null, "deleted shell registration is refused");
-            using(var missing = RegistryEx.GetRegistryKey(item.RegPath)) Check(missing == null, "failed stale toggle does not recreate key");
-        }
+        var deleted = NewVerb("Deleted");
+        Registry.CurrentUser.DeleteSubKeyTree(Fixture + @"\shell\Deleted");
+        Check(!ChangeHistory.TrySetShellVisibility(deleted, true, false, out _, out string error) && !string.IsNullOrWhiteSpace(error),
+            "deleted shell registration is refused");
+        using(var missing = RegistryEx.GetRegistryKey(deleted.RegPath)) Check(missing == null, "failed stale toggle does not recreate key");
         Guid id = Guid.NewGuid();
         string relative = Fixture + @"\shellex\ContextMenuHandlers\Replaced";
         using(var key = Registry.CurrentUser.CreateSubKey(relative)) key.SetValue("", id.ToString("B"));
-        using(var item = new ShellExItem(id, @"HKEY_CURRENT_USER\" + relative))
-        {
-            Guid replacement = Guid.NewGuid();
-            Registry.SetValue(item.RegPath, "", replacement.ToString("B"));
-            Check(!ChangeHistory.TryChangeVisibility(item, false, out _, out _), "replacement extension CLSID is refused");
-            Check((string)Registry.GetValue(item.RegPath, "", null) == replacement.ToString("B"), "stale extension does not overwrite replacement");
-        }
+        var item = new ShellTarget(@"HKEY_CURRENT_USER\" + relative, id);
+        Guid replacement = Guid.NewGuid();
+        Registry.SetValue(item.RegPath, "", replacement.ToString("B"));
+        Check(!ChangeHistory.TrySetShellVisibility(item, true, false, out _, out _), "replacement extension CLSID is refused");
+        Check((string)Registry.GetValue(item.RegPath, "", null) == replacement.ToString("B"), "stale extension does not overwrite replacement");
     }
 
     private static void ExtensionReadsFollowExternalMoves()
@@ -336,26 +316,26 @@ internal static partial class Program
         string original = Path + @"\shellex\ContextMenuHandlers\ExternalMove";
         string disabled = Path + @"\shellex\-ContextMenuHandlers\ExternalMove";
         using(var key = RegistryEx.GetRegistryKey(original, true, true)) key.SetValue("", id.ToString("B"));
-        using(var item = new ShellExItem(id, original))
-        {
-            RegistryEx.MoveTo(original, disabled);
-            Check(!ChangeHistory.ReadVisibility(item) && item.RegPath == disabled, "extension read follows external move without writing");
-            using(var duplicate = RegistryEx.GetRegistryKey(original, true, true)) duplicate.SetValue("", id.ToString("B"));
-            Check(!ChangeHistory.TryChangeVisibility(item, true, out _, out _), "ambiguous enabled and disabled copies are refused");
-            Check(Registry.GetValue(original, "", null) != null && Registry.GetValue(disabled, "", null) != null, "ambiguous toggle preserves both copies");
-        }
+        var item = new ShellTarget(original, id);
+        RegistryEx.MoveTo(original, disabled);
+        int entries = ChangeHistory.Entries.Count;
+        Check(item.Resolve() == (disabled, false) && item.RegPath == original && ChangeHistory.Entries.Count == entries,
+            "extension read follows external move without writing or changing the bound identity");
+        using(var duplicate = RegistryEx.GetRegistryKey(original, true, true)) duplicate.SetValue("", id.ToString("B"));
+        Check(!ChangeHistory.TrySetShellVisibility(item, false, true, out _, out _), "ambiguous enabled and disabled copies are refused");
+        Check(Registry.GetValue(original, "", null) != null && Registry.GetValue(disabled, "", null) != null
+            && ChangeHistory.Entries.Count == entries, "ambiguous toggle preserves both copies and history");
     }
 
     private static void EnablingPreservesOtherCommandFlags()
     {
-        using(var item = NewVerb("Flags"))
-        {
-            Registry.SetValue(item.RegPath, "CommandFlags", 0x38, RegistryValueKind.DWord);
-            Check(ChangeHistory.TryChangeVisibility(item, true, out bool actual, out string error) && actual, "enable hidden CommandFlags verb: " + error);
-            Check((int)Registry.GetValue(item.RegPath, "CommandFlags", 0) == 0x30, "enable clears only hidden flag and preserves unrelated bits");
-            Check(ChangeHistory.TryUndoLast(out _), "flag change is undoable");
-            Check((int)Registry.GetValue(item.RegPath, "CommandFlags", 0) == 0x38, "undo restores exact original flag bits");
-        }
+        var item = NewVerb("Flags");
+        Registry.SetValue(item.RegPath, "CommandFlags", 0x38, RegistryValueKind.DWord);
+        Check(ChangeHistory.TrySetShellVisibility(item, false, true, out bool actual, out string error) && actual,
+            "enable hidden CommandFlags verb: " + error);
+        Check((int)Registry.GetValue(item.RegPath, "CommandFlags", 0) == 0x30, "enable clears only hidden flag and preserves unrelated bits");
+        Check(ChangeHistory.TryUndoLast(out _), "flag change is undoable");
+        Check((int)Registry.GetValue(item.RegPath, "CommandFlags", 0) == 0x38, "undo restores exact original flag bits");
     }
 
     private static void FailedApplyRollsBackCompletedWrites()
@@ -367,7 +347,7 @@ internal static partial class Program
         desired.Values.Add(new RegistryHistoryValue { Name = new string('x', 16384), Kind = RegistryValueKind.String, Data = new[] { "invalid value name" } });
         Check(!ChangeHistory.ExecuteRegistryChange("atomic failure fixture", path,
             new[] { new RegistryHistoryChange { Path = path, Before = null, After = desired } }, out string error), "mid-apply native failure is reported");
-        Check(error.Contains("恢复"), "failed transaction reports rollback result");
+        Check(error.Contains(AppString.W("RolledBack")), "failed transaction reports rollback result");
         using(var parent = RegistryEx.GetRegistryKey(Path + @"\AtomicFailure")) Check(parent == null, "failed creation removes completed values and created ancestor keys");
         Check(ChangeHistory.Entries.Count == entries, "failed transaction does not create a history entry");
         string existing = Path + @"\AtomicExisting";
@@ -383,42 +363,41 @@ internal static partial class Program
 
     private static void JournalFailureRollsBackChangeAndUndo()
     {
-        using(var item = NewVerb("PersistenceFailure"))
+        var item = NewVerb("PersistenceFailure");
+        string journal = ChangeHistory.StoragePath;
+        int entries = ChangeHistory.Entries.Count;
+        byte[] originalJournal = File.ReadAllBytes(journal);
+        using(var locked = File.Open(journal, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            string journal = ChangeHistory.StoragePath;
-            int entries = ChangeHistory.Entries.Count;
-            byte[] originalJournal = File.ReadAllBytes(journal);
-            using(var locked = new FileStream(journal, FileMode.Open, FileAccess.Read, FileShare.Read))
-            {
-                Check(!ChangeHistory.TryChangeVisibility(item, false, out bool actual, out _ ) && actual, "journal replace failure restores enabled visibility");
-                Check(ChangeHistory.Entries.Count == entries, "failed journal save removes in-memory entry");
-            }
-            Check(File.ReadAllBytes(journal).SequenceEqual(originalJournal), "failed journal save preserves previous file");
-            Check(ChangeHistory.TryChangeVisibility(item, false, out _, out _), "prepare undo persistence failure");
-            ChangeHistoryEntry entry = ChangeHistory.Entries.Last();
-            using(var locked = new FileStream(journal, FileMode.Open, FileAccess.Read, FileShare.Read))
-            {
-                Check(!ChangeHistory.TryUndoLast(out _) && !entry.IsUndone, "failed undo save keeps entry undoable");
-                Check(!ChangeHistory.ReadVisibility(item), "failed undo save restores disabled state");
-            }
-            Check(ChangeHistory.TryUndoLast(out _), "undo succeeds after journal lock is released");
+            Check(!ChangeHistory.TrySetShellVisibility(item, true, false, out bool actual, out string error)
+                && !string.IsNullOrWhiteSpace(error) && actual && item.ReadVisibility(), "journal replace failure restores enabled visibility");
+            Check(ChangeHistory.Entries.Count == entries, "failed journal save removes in-memory entry");
         }
+        Check(File.ReadAllBytes(journal).SequenceEqual(originalJournal), "failed journal save preserves previous file");
+        item.SetVisibility(true, false);
+        ChangeHistoryEntry entry = ChangeHistory.Entries.Last();
+        using(var locked = File.Open(journal, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Check(!ChangeHistory.TryUndoLast(out _) && !entry.IsUndone, "failed undo save keeps entry undoable");
+            Check(!item.ReadVisibility(), "failed undo save restores disabled state");
+        }
+        Check(ChangeHistory.TryUndoLast(out _) && item.ReadVisibility(), "undo succeeds after journal lock is released");
     }
 
     private static void SnapshotLimitsPreventMutation()
     {
-        using(var item = NewVerb("TooDeep"))
+        var item = NewVerb("TooDeep");
+        string relative = Fixture + @"\shell\TooDeep";
+        for(int depth = 0; depth < 25; depth++)
         {
-            string relative = Fixture + @"\shell\TooDeep";
-            for(int depth = 0; depth < 25; depth++)
-            {
-                relative += @"\Child";
-                using(var key = Registry.CurrentUser.CreateSubKey(relative)) { }
-            }
-            int entries = ChangeHistory.Entries.Count;
-            Check(!ChangeHistory.TryChangeVisibility(item, false, out bool actual, out _) && actual, "snapshot depth limit refuses mutation");
-            Check(Registry.GetValue(item.RegPath, "LegacyDisable", null) == null && ChangeHistory.Entries.Count == entries, "snapshot refusal leaves registry and history unchanged");
+            relative += @"\Child";
+            using(var key = Registry.CurrentUser.CreateSubKey(relative)) { }
         }
+        int entries = ChangeHistory.Entries.Count;
+        Check(!ChangeHistory.TrySetShellVisibility(item, true, false, out bool actual, out string error)
+            && !string.IsNullOrWhiteSpace(error) && actual && item.ReadVisibility(), "snapshot depth limit refuses mutation");
+        Check(Registry.GetValue(item.RegPath, "LegacyDisable", null) == null && ChangeHistory.Entries.Count == entries,
+            "snapshot refusal leaves registry and history unchanged");
     }
 
     private static void RegistryCopiesPreserveUnexpandedData()
@@ -446,6 +425,15 @@ internal static partial class Program
         File.WriteAllText(file, "<Data><Original /></Data>");
         Check(!UAWebClient.WriteDownloadedText(file, "<html>error response</html>", "Data"), "wrong dictionary root is refused");
         Check(!UAWebClient.WriteDownloadedText(file, "<Data>"), "truncated XML is refused");
+        Check(!UAWebClient.WriteDownloadedText(file, "<!DOCTYPE Data [<!ENTITY text 'fixture'>]><Data>&text;</Data>", "Data"),
+            "dictionary downloads reject DTDs");
+        string ini = System.IO.Path.ChangeExtension(file, ".ini");
+        File.WriteAllText(ini, "[Fixture]\r\nValue=original");
+        byte[] prior = File.ReadAllBytes(ini);
+        Check(!UAWebClient.WriteDownloadedText(ini, "") && !UAWebClient.WriteDownloadedText(ini, "abc\0def")
+            && !UAWebClient.WriteDownloadedText(ini, new string('x', UAWebClient.DictionarySizeLimit / 2))
+            && File.ReadAllBytes(ini).SequenceEqual(prior), "empty, NUL-containing and oversized INI downloads preserve the previous file");
+        File.Delete(ini);
         Check(File.ReadAllText(file).Contains("Original"), "invalid downloads preserve existing dictionary");
         using(var locked = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
@@ -546,16 +534,18 @@ internal static partial class Program
 
     private static void DisabledAppearanceStillNormalizesMarkers()
     {
-        using(var item = NewVerb("DisabledAppearance"))
-        {
-            Check(ChangeHistory.TryChangeVisibility(item, false, out _, out _), "prepare hidden appearance fixture");
-            typeof(ShellItem).GetProperty("ShowAsDisabledIfHidden", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(item, true);
-            Check(!ChangeHistory.ReadVisibility(item) && Registry.GetValue(item.RegPath, "LegacyDisable", null) == null
-                && Registry.GetValue(item.RegPath, "ProgrammaticAccessOnly", null) == null, "disabled appearance still removes legacy hiding markers while retaining hidden state");
-            Check(ChangeHistory.TryUndoLast(out _), "appearance normalization remains reversible");
-            using(var key = RegistryEx.GetRegistryKey(item.RegPath, true)) key.DeleteValue("ShowAsDisabledIfHidden");
-            Check(ChangeHistory.TryUndoLast(out _), "original hide remains reversible after appearance option is restored");
-        }
+        var item = NewVerb("DisabledAppearance");
+        item.SetVisibility(true, false);
+        Registry.SetValue(item.RegPath, "ShowAsDisabledIfHidden", "");
+        var before = ChangeHistory.CaptureSnapshot(item.RegPath);
+        Check(ChangeHistory.TrySetShellVisibility(item, false, false, out bool actual, out string error, normalize: true)
+            && !actual && !item.ReadVisibility() && Registry.GetValue(item.RegPath, "LegacyDisable", null) == null
+            && Registry.GetValue(item.RegPath, "ProgrammaticAccessOnly", null) == null,
+            "disabled appearance removes legacy hiding markers while retaining hidden state: " + error);
+        Check(ChangeHistory.TryUndoLast(out _) && ChangeHistory.SameRuleTemplate(before, ChangeHistory.CaptureSnapshot(item.RegPath)),
+            "appearance normalization restores the exact previous markers on undo");
+        using(var key = RegistryEx.GetRegistryKey(item.RegPath, true)) key.DeleteValue("ShowAsDisabledIfHidden");
+        Check(ChangeHistory.TryUndoLast(out _) && item.ReadVisibility(), "original hide remains reversible after appearance option is restored");
     }
 
     private static void UnpackagedScannerRequiresRegisteredInprocClass()
@@ -611,123 +601,137 @@ internal static partial class Program
         }
     }
 
-    private static void NumericRuleBindingDoesNotWrite()
+    private static void RuleReadsAndExplicitEdits()
     {
-        string path = Path + @"\NumericRules";
-        var info = new ItemInfo { Text = "numeric fixture" };
-        var rule = new NumberRegRuleItem.RegRule { RegPath = path, ValueName = "MultipleInvokePromptMinimum", ValueKind = RegistryValueKind.DWord, MinValue = 0, MaxValue = 32767, DefaultValue = 15 };
-        using(var key = RegistryEx.GetRegistryKey(path, true, true))
+        string folder = Directory.CreateTempSubdirectory("Rmemu.Regression.Rules-").FullName;
+        string ini = System.IO.Path.Combine(folder, "settings.ini");
+        string path = Path + @"\Settings";
+        var saved = (AppConfig.WebDetailedEditDic, AppConfig.UserDetailedEditDic);
+        try
         {
-            int entries = ChangeHistory.Entries.Count;
-            foreach(int original in new[] { 40000, -20, 0, 32767 })
-            {
-                key.SetValue(rule.ValueName, original, RegistryValueKind.DWord);
-                using(var item = new NumberRegRuleItem(rule, info))
-                {
-                    Check((int)key.GetValue(rule.ValueName) == original, "numeric registry binding preserves stored boundary " + original);
-                    Check(item.Controls.Cast<Control>().SelectMany(All).OfType<FluentNumberBox>().Single().Value == Math.Clamp(original, 0, 32767), "numeric registry display clamps without writing");
-                }
-            }
-            key.DeleteValue(rule.ValueName);
-            using(var item = new NumberRegRuleItem(rule, info))
-                Check(key.GetValue(rule.ValueName) == null && item.ItemValue == 15, "missing numeric registry value stays absent when default is displayed");
-            key.SetValue(rule.ValueName, long.MaxValue, RegistryValueKind.QWord);
-            using(var item = new NumberRegRuleItem(rule, info))
-                Check((long)key.GetValue(rule.ValueName) == long.MaxValue && item.ItemValue == 32767, "large QWord is displayed without overflow or kind conversion");
-            key.SetValue(rule.ValueName, "malformed", RegistryValueKind.String);
-            using(var item = new NumberRegRuleItem(rule, info))
-                Check(!item.Controls.Cast<Control>().SelectMany(All).OfType<FluentNumberBox>().Single().Enabled && (string)key.GetValue(rule.ValueName) == "malformed", "malformed numeric registry value is disabled and preserved");
-            Check(ChangeHistory.Entries.Count == entries, "numeric registry browsing does not journal");
-            key.SetValue(rule.ValueName, 40000, RegistryValueKind.DWord);
-            using(var item = new NumberRegRuleItem(rule, info))
-            {
-                item.Controls.Cast<Control>().SelectMany(All).OfType<FluentNumberBox>().Single().Value = 123;
-                Check((int)key.GetValue(rule.ValueName) == 123 && item.ItemValue == 123, "explicit numeric user edit persists and reads back");
-                Check(ChangeHistory.TryUndoLast(out _ ) && (int)key.GetValue(rule.ValueName) == 40000, "numeric edit undo restores original out-of-range value");
-                string journal = ChangeHistory.StoragePath;
-                using(var locked = new FileStream(journal, FileMode.Open, FileAccess.Read, FileShare.Read))
-                {
-                    bool failed = false;
-                    try { item.ItemValue = 124; }
-                    catch(IOException ex) { failed = !string.IsNullOrWhiteSpace(ex.Message); }
-                    Check(failed && (int)key.GetValue(rule.ValueName) == 40000, "failed numeric edit reports an error and preserves original registry data");
-                }
-            }
+            AppConfig.WebDetailedEditDic = System.IO.Path.Combine(folder, "details.xml");
+            AppConfig.UserDetailedEditDic = System.IO.Path.Combine(folder, "absent.xml");
+            File.WriteAllText(AppConfig.WebDetailedEditDic, $"""
+                <Data><Group><RegPath>{path}</RegPath>
+                  <Item><Text Value="Count"/><IsNumberItem/><Rule ValueName="Count" Min="0" Max="32767" Default="15"/></Item>
+                  <Item><Text Value="Label"/><IsStringItem/><Rule ValueName="Text"/></Item>
+                </Group><Group><IsIniGroup/><FilePath>{System.Security.SecurityElement.Escape(ini)}</FilePath>
+                  <Item><Text Value="INI number"/><IsNumberItem/><Rule Section="Fixture" KeyName="Value" Min="0" Max="32767" Default="15"/></Item>
+                  <Item><Text Value="INI text"/><IsStringItem/><Rule Section="Fixture" KeyName="Text"/></Item>
+                </Group></Data>
+                """);
+            using var key = RegistryEx.GetRegistryKey(path, true, true);
+            NumericRuleReadsAndEdits(key);
+            StringRuleReadsAndEdits(key);
+            IniRuleReadsAndWrites(ini);
+        }
+        finally
+        {
+            (AppConfig.WebDetailedEditDic, AppConfig.UserDetailedEditDic) = saved;
+            Directory.Delete(folder, true);
         }
     }
 
-    private static void IniRuleBindingDoesNotWrite()
+    private static MenuEntry ReadRule(string title) => RuleCatalog.Load("DetailedEdit", default).Single(row => row.Title == title);
+
+    private static void NumericRuleReadsAndEdits(RegistryKey key)
     {
-        string file = System.IO.Path.Combine(AppConfig.ConfigDir, "numeric-rule-fixture.ini");
-        var rule = new NumberIniRuleItem.IniRule { IniPath = file, Section = "Fixture", KeyName = "Value", MinValue = 0, MaxValue = 32767, DefaultValue = 15 };
-        var info = new ItemInfo { Text = "INI fixture" };
-        using(var absent = new NumberIniRuleItem(rule, info)) Check(!File.Exists(file) && absent.ItemValue == 15, "missing numeric INI file stays absent when default is displayed");
+        int entries = ChangeHistory.Entries.Count;
+        foreach(int original in new[] { 40000, -20, 0, 32767 })
+        {
+            key.SetValue("Count", original, RegistryValueKind.DWord);
+            var editor = RuleCatalog.GetEditor(ReadRule("Count"));
+            // Preserve out-of-range originals in the preview. Limits apply to explicit replacements.
+            Check(editor.Value == original.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                && editor.Accepts(editor.Value) == (original is >= 0 and <= 32767)
+                && (int)key.GetValue("Count") == original, "numeric preview preserves stored boundary " + original);
+        }
+        key.DeleteValue("Count");
+        Check(RuleCatalog.GetEditor(ReadRule("Count")).Value == "15" && key.GetValue("Count") == null,
+            "reading the numeric default does not create a registry value");
+        key.SetValue("Count", long.MaxValue, RegistryValueKind.QWord);
+        Check(ReadRule("Count") is { Action: null, Payload: null, ReadOnlyReason: not null }
+            && key.GetValueKind("Count") == RegistryValueKind.QWord && (long)key.GetValue("Count") == long.MaxValue,
+            "a large QWord in a DWORD rule stays read-only without conversion or overflow");
+        key.SetValue("Count", "malformed", RegistryValueKind.String);
+        Check(ReadRule("Count") is { Action: null, Payload: null, ReadOnlyReason: not null } && (string)key.GetValue("Count") == "malformed",
+            "malformed numeric registry data is read-only and preserved");
+        Check(ChangeHistory.Entries.Count == entries, "numeric registry browsing does not journal");
+        key.SetValue("Count", 40000, RegistryValueKind.DWord);
+        var row = ReadRule("Count");
+        Check(RuleCatalog.Save(row, "123") && (int)key.GetValue("Count") == 123 && RuleCatalog.GetEditor(ReadRule("Count")).Value == "123",
+            "explicit numeric edit persists and reads back");
+        Check(ChangeHistory.TryUndoLast(out _) && (int)key.GetValue("Count") == 40000, "numeric edit undo restores original out-of-range value");
+        entries = ChangeHistory.Entries.Count;
+        using var locked = File.Open(ChangeHistory.StoragePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        bool failed = false;
+        try { RuleCatalog.Save(row, "124"); }
+        catch(IOException ex) { failed = !string.IsNullOrWhiteSpace(ex.Message); }
+        Check(failed && (int)key.GetValue("Count") == 40000 && ChangeHistory.Entries.Count == entries,
+            "failed numeric edit reports an error and preserves registry data and history");
+    }
+
+    private static void StringRuleReadsAndEdits(RegistryKey key)
+    {
+        key.SetValue("Text", "original");
+        int entries = ChangeHistory.Entries.Count;
+        var row = ReadRule("Label");
+        Check(RuleCatalog.GetEditor(row with { Title = "display only" }).Value == "original" && !RuleCatalog.Save(row, "original")
+            && (string)key.GetValue("Text") == "original" && ChangeHistory.Entries.Count == entries,
+            "renaming a display label and saving unchanged text leave the registry and history untouched");
+        Check(RuleCatalog.Save(row, "explicit") && RuleCatalog.GetEditor(ReadRule("Label")).Value == "explicit"
+            && (string)key.GetValue("Text") == "explicit", "explicit string registry edit reads back");
+        Check(ChangeHistory.TryUndoLast(out _) && (string)key.GetValue("Text") == "original", "explicit string registry edit is reversible");
+    }
+
+    private static void IniRuleReadsAndWrites(string file)
+    {
+        int entries = ChangeHistory.Entries.Count;
+        Check(ReadRule("INI number").ReadOnlyReason != null && !File.Exists(file), "missing INI rule stays read-only without creating a file");
         foreach(string original in new[] { "40000", "-20", "9223372036854775807", "malformed" })
         {
-            File.WriteAllText(file, "[Fixture]\r\nValue=" + original + "\r\n; preserve original formatting\r\n");
+            File.WriteAllText(file, "[Fixture]\r\nValue=" + original + "\r\nText=original\r\n; preserve original formatting\r\n");
             byte[] bytes = File.ReadAllBytes(file);
-            using(var item = new NumberIniRuleItem(rule, info))
-                Check(File.ReadAllBytes(file).SequenceEqual(bytes), "numeric INI binding preserves bytes for " + original);
+            var number = ReadRule("INI number");
+            var text = ReadRule("INI text");
+            Check(number is { Action: null, Payload: null, ReadOnlyReason: not null } && number.Subtitle.Contains(original)
+                && text is { Action: null, Payload: null, ReadOnlyReason: not null } && text.Subtitle.Contains("original")
+                && File.ReadAllBytes(file).SequenceEqual(bytes), "read-only INI previews preserve original bytes for " + original);
         }
-        File.WriteAllText(file, "[Fixture]\r\nValue=40000\r\n");
-        using(var item = new NumberIniRuleItem(rule, info))
-        {
-            item.Controls.Cast<Control>().SelectMany(All).OfType<FluentNumberBox>().Single().Value = 123;
-            Check(item.ItemValue == 123 && new IniWriter(file).GetValue("Fixture", "Value") == "123", "explicit numeric INI edit persists and reads back");
-            using(var locked = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
-            {
-                bool failed = false;
-                try { item.ItemValue = 124; }
-                catch(Exception ex) when(ex is IOException || ex is UnauthorizedAccessException) { failed = !string.IsNullOrWhiteSpace(ex.Message); }
-                Check(failed && item.ItemValue == 123, "failed numeric INI edit reports an error and retains previous value");
-            }
-        }
-        File.Delete(file);
+        Check(ChangeHistory.Entries.Count == entries, "INI browsing does not journal");
+
+        // Dictionary INI rows have no reversible edit operation. Exercise explicit local file writes separately.
+        var writer = new IniWriter(file);
+        writer.SetValue("Fixture", "Value", 123);
+        writer.SetValue("Fixture", "Text", "explicit");
+        var reader = new IniReader(file);
+        Check(reader.GetValue("Fixture", "Value") == "123" && reader.GetValue("Fixture", "Text") == "explicit",
+            "explicit numeric and string INI writes persist and read back");
+        byte[] previous = File.ReadAllBytes(file);
+        using var locked = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+        bool failed = false;
+        try { writer.SetValue("Fixture", "Value", 124); }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) { failed = !string.IsNullOrWhiteSpace(ex.Message); }
+        Check(failed && File.ReadAllBytes(file).SequenceEqual(previous), "failed INI write reports an error and preserves the previous file");
     }
 
-    private static void StringRuleLabelBindingDoesNotWrite()
-    {
-        string path = Path + @"\StringRules";
-        Registry.SetValue(path, "Text", "original");
-        var info = new ItemInfo { Text = "string fixture" };
-        using(var item = new StringRegRuleItem(new StringRegRuleItem.RegRule { RegPath = path, ValueName = "Text" }, info))
-        {
-            Button editor = item.Controls.Cast<Control>().SelectMany(All).OfType<Button>().Single();
-            editor.Text = "display only";
-            Check(editor.TabStop && !string.IsNullOrWhiteSpace(editor.AccessibleName) && !string.IsNullOrWhiteSpace(editor.AccessibleDescription), "string registry editor exposes keyboard and accessibility semantics");
-            Check((string)Registry.GetValue(path, "Text", null) == "original", "string registry label synchronization does not write");
-            item.ItemValue = "explicit";
-            Check(item.ItemValue == "explicit", "explicit string registry edit reads back");
-            Check(ChangeHistory.TryUndoLast(out _), "explicit string registry edit is reversible");
-        }
-        string file = System.IO.Path.Combine(AppConfig.ConfigDir, "string-rule-fixture.ini");
-        File.WriteAllText(file, "[Fixture]\r\nText=original\r\n");
-        byte[] bytes = File.ReadAllBytes(file);
-        using(var item = new StringIniRuleItem(new StringIniRuleItem.IniRule { IniPath = file, Secation = "Fixture", KeyName = "Text" }, info))
-        {
-            Button editor = item.Controls.Cast<Control>().SelectMany(All).OfType<Button>().Single();
-            editor.Text = "display only";
-            Check(editor.TabStop && !string.IsNullOrWhiteSpace(editor.AccessibleName) && !string.IsNullOrWhiteSpace(editor.AccessibleDescription), "string INI editor exposes keyboard and accessibility semantics");
-            Check(File.ReadAllBytes(file).SequenceEqual(bytes), "string INI label synchronization does not write");
-            item.ItemValue = "explicit";
-            Check(item.ItemValue == "explicit", "explicit string INI edit reads back");
-        }
-        File.Delete(file);
-    }
-
-    private static void SettingsBindingDoesNotPersistConfiguration()
+    private static void SettingsReadDoesNotPersistConfiguration()
     {
         bool existed = File.Exists(AppConfig.ConfigIni);
         byte[] bytes = existed ? File.ReadAllBytes(AppConfig.ConfigIni) : Array.Empty<byte>();
-        using(var settings = new AppSettingBox()) settings.LoadItems();
-        Check(File.Exists(AppConfig.ConfigIni) == existed && (!existed || File.ReadAllBytes(AppConfig.ConfigIni).SequenceEqual(bytes)), "opening settings does not create or rewrite configuration");
+        AppConfig.ReloadConfig();
+        _ = (AppConfig.Language, AppConfig.UpdateFrequency, AppConfig.AutoBackup, AppConfig.ProtectOpenItem,
+            AppConfig.EngineUrl, AppConfig.ShowFilePath, AppConfig.ShowAdvancedTools, AppConfig.WinXSortable,
+            AppConfig.HideDisabledItems, AppConfig.HideSysStoreItems, AppConfig.TopMost, AppConfig.MainFormSize);
+        Check(File.Exists(AppConfig.ConfigIni) == existed && (!existed || File.ReadAllBytes(AppConfig.ConfigIni).SequenceEqual(bytes)),
+            "loading settings does not create or rewrite configuration");
     }
 
     private static void RegistrySecurityIsPreservedByUndoAndMoves()
     {
         const System.Security.AccessControl.AccessControlSections sections = System.Security.AccessControl.AccessControlSections.Owner
             | System.Security.AccessControl.AccessControlSections.Group | System.Security.AccessControl.AccessControlSections.Access;
-        using(var item = NewVerb("Security"))
+        var item = NewVerb("Security");
         using(var key = RegistryEx.GetRegistryKey(item.RegPath, RegistryKeyPermissionCheck.ReadWriteSubTree, System.Security.AccessControl.RegistryRights.FullControl))
         {
             var security = key.GetAccessControl(sections);
@@ -737,7 +741,8 @@ internal static partial class Program
                 System.Security.AccessControl.RegistryRights.QueryValues, System.Security.AccessControl.AccessControlType.Allow));
             key.SetAccessControl(security);
             string original = key.GetAccessControl(sections).GetSecurityDescriptorSddlForm(sections);
-            Check(ChangeHistory.TryChangeVisibility(item, false, out _, out _) && ChangeHistory.TryUndoLast(out _), "protected DACL fixture supports disable and undo");
+            item.SetVisibility(true, false);
+            Check(!item.ReadVisibility() && ChangeHistory.TryUndoLast(out _) && item.ReadVisibility(), "protected DACL fixture supports disable and undo");
             Check(key.GetAccessControl(sections).GetSecurityDescriptorSddlForm(sections) == original, "disable and undo preserve owner group protected DACL and extra ACE");
             string destination = Path + @"\MovedSecurity\Verb";
             RegistryEx.MoveTo(item.RegPath, destination);
@@ -766,7 +771,15 @@ internal static partial class Program
                 Check(refused && (string)key.GetValue("Original") == "preserved", "move preflight refuses source subtree lacking restoration permissions");
                 using(var missing = RegistryEx.GetRegistryKey(destinationPath)) Check(missing == null, "refused protected move does not leave a destination copy");
             }
-            finally { key.SetAccessControl(original); }
+            finally
+            {
+                // A freshly read descriptor has no dirty sections. Mark only the original DACL for persistence.
+                var restore = new System.Security.AccessControl.RegistrySecurity();
+                restore.SetSecurityDescriptorBinaryForm(original.GetSecurityDescriptorBinaryForm(), System.Security.AccessControl.AccessControlSections.Access);
+                key.SetAccessControl(restore);
+                Check(key.GetAccessControl(sections).GetSecurityDescriptorSddlForm(sections) == original.GetSecurityDescriptorSddlForm(sections),
+                    "denied-move fixture restores the original ACL before cleanup");
+            }
         }
     }
 
@@ -829,13 +842,12 @@ internal static partial class Program
         {
             System.IO.FileSystemAclExtensions.SetAccessControl(file, untrusted);
             string descriptor = System.IO.FileSystemAclExtensions.GetAccessControl(file, sections).GetSecurityDescriptorSddlForm(sections);
-            using(var item = NewVerb("RejectedStage"))
-            {
-                Check(!ChangeHistory.TryChangeVisibility(item, false, out bool actual, out _) && actual, "untrusted elevated staging file refuses save and rolls back registry");
-                Check(File.ReadAllText(staging) == "preserve rejected staging artifact"
-                    && System.IO.FileSystemAclExtensions.GetAccessControl(file, sections).GetSecurityDescriptorSddlForm(sections) == descriptor,
-                    "rejected staging file retains its original content and security descriptor");
-            }
+            var item = NewVerb("RejectedStage");
+            Check(!ChangeHistory.TrySetShellVisibility(item, true, false, out bool actual, out string error)
+                && !string.IsNullOrWhiteSpace(error) && actual && item.ReadVisibility(), "untrusted elevated staging file refuses save and rolls back registry");
+            Check(File.ReadAllText(staging) == "preserve rejected staging artifact"
+                && System.IO.FileSystemAclExtensions.GetAccessControl(file, sections).GetSecurityDescriptorSddlForm(sections) == descriptor,
+                "rejected staging file retains its original content and security descriptor");
         }
         finally
         {
@@ -868,14 +880,6 @@ internal static partial class Program
             if(existed) File.WriteAllBytes(userJournal, original);
             else File.Delete(userJournal);
         }
-    }
-
-    private static IEnumerable<Control> All(Control control)
-    {
-        yield return control;
-        foreach(Control child in control.Controls)
-        foreach(Control nested in All(child))
-            yield return nested;
     }
 
     private static void Check(bool value, string description)

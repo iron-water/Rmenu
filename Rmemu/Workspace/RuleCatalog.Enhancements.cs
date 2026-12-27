@@ -149,7 +149,7 @@ internal static partial class RuleCatalog
         string verb = execute.GetAttributeNode("Verb")?.Value ?? "open";
         int style = execute.HasAttribute("WindowStyle") ? int.Parse(execute.GetAttribute("WindowStyle"), Invariant) : 1;
         // Use the existing pure quotation helper. No dialog is constructed and no command is executed.
-        return Controls.ShellExecuteDialog.GetCommand(file, arguments, verb, style,
+        return CommandEditorSession.ShellExecuteCommand(file, arguments, verb, style,
             Environment.ExpandEnvironmentVariables(execute.GetAttribute("Directory")));
     }
 

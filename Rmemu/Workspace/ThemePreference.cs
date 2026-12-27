@@ -6,7 +6,7 @@ using System.Security;
 
 namespace Rmemu.Workspace;
 
-/// <summary>Shares the compatibility window's Theme.ini without initializing its renderer.</summary>
+/// <summary>Persists the existing Theme.ini format independently of the renderer.</summary>
 internal static class ThemePreference
 {
     private static string FilePath => Path.Combine(AppConfig.ConfigDir, "Theme.ini");

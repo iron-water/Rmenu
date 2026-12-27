@@ -59,7 +59,7 @@ namespace Rmemu.Platform
             string mode;
             bool CheckMode()
             {
-                if(mode.IsNullOrWhiteSpace()) return false;
+                if(string.IsNullOrWhiteSpace(mode)) return false;
                 if(mode.Length > 255) return false;
                 if(mode.ToLowerInvariant().StartsWith(@"applications\")) return false;
                 using(RegistryKey root = Registry.ClassesRoot)

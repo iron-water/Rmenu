@@ -76,7 +76,22 @@ public sealed partial class MainWindow : Window
         int Pixels(int dip) => (int)Math.Round(scale * dip);
         int width = Math.Min(area.Width, Math.Max(Pixels(420), size.IsEmpty || checking ? Pixels(1130) : size.Width));
         int height = Math.Min(area.Height, Math.Max(Pixels(390), size.IsEmpty || checking ? Pixels(780) : size.Height));
-        AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height));
+        var initialBounds = new RectInt32(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height);
+        AppWindow.MoveAndResize(initialBounds);
+        // The shell can supply a maximized first show. Persist and restore a normal size, never
+        // reapply it on later activations (Alt+Tab, pickers, or a second process focusing us).
+        Activated += RestoreInitialSize;
+        void RestoreInitialSize(object sender, WindowActivatedEventArgs activation)
+        {
+            if(activation.WindowActivationState == WindowActivationState.Deactivated) return;
+            Activated -= RestoreInitialSize;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if(lifetime.IsCancellationRequested || AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Maximized } maximized) return;
+                maximized.Restore();
+                AppWindow.MoveAndResize(initialBounds);
+            });
+        }
         SetupLabels();
         BuildNavigation();
         BuildHome();
@@ -84,7 +99,7 @@ public sealed partial class MainWindow : Window
         Rows.DetailsRequested += entry => _ = WithActionAsync(() => DetailsAsync(entry));
         protection.DataChanged += RefreshHealth;
         preferences.PreferencesChanged += PreferencesChanged;
-        preferences.RestartRequested += () => Restart(false, false);
+        preferences.RestartRequested += () => Restart(false);
         Root.Loaded += OnLoaded;
         AppWindow.Closing += Closing;
         Closed += (_, _) =>
@@ -126,7 +141,10 @@ public sealed partial class MainWindow : Window
         if(lifetime.IsCancellationRequested) return;
         protection.CanMonitor = () => !Busy;
         protection.StartMonitoring(lifetime.Token);
-        Updater.PeriodicUpdate();
+        if(AppConfig.IsFirstRun && !System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+            await NavigateAsync(new MenuRequest("Languages"));
+        if(await Updater.PeriodicUpdateAsync() is string error && !lifetime.IsCancellationRequested)
+            Tell(error, InfoBarSeverity.Warning);
     }
 
     private void Closing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -158,8 +176,6 @@ public sealed partial class MainWindow : Window
         RestartShell.Text = Pick("重启资源管理器…", "Restart File Explorer…");
         Elevate.Text = Pick("以管理员身份重新打开", "Restart as administrator");
         Elevate.IsEnabled = !ChangeHistory.IsElevated;
-        Classic.Text = Pick("切换到兼容窗口", "Switch to compatibility window");
-        Classic.IsEnabled = File.Exists(Path.Combine(AppContext.BaseDirectory, "Rmemu.exe"));
         Label(FileActions, Pick("快捷方式与文件夹", "Shortcuts and folders"));
         HomeFiles.Content = PickFiles.Content = Pick("选择文件", "Select files");
         HomeFolder.Content = PickFolder.Content = Pick("选择文件夹", "Select folder");

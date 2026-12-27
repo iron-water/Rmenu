@@ -114,9 +114,8 @@ public sealed partial class MainWindow
             });
             FileActions.Visibility = Show(route.Id is "SendTo" or "WinX");
             MenuFolder.Text = Pick("打开所在目录", "Open containing folder");
-            LegacyFileActions.Text = route.Id == "WinX" ? Pick("在兼容窗口管理快捷方式与排序…", "Manage shortcuts and order in Classic…")
-                : Pick("在兼容窗口添加或编辑快捷方式…", "Add or edit shortcuts in Classic…");
-            LegacyFileActions.IsEnabled = Classic.IsEnabled;
+            ManageShortcuts.Text = route.Id == "WinX" ? Pick("管理快捷方式、分组和排序…", "Manage shortcuts, groups and order…")
+                : Pick("添加或编辑发送目标…", "Manage Send to destinations…");
             Search.PlaceholderText = route.Id == "Global" ? Pick("搜索所有位置、命令与提供方", "Search locations, commands and providers") : Pick("搜索当前页面", "Search this page");
             if(!preserve) { Search.Text = ""; StatusFilter.SelectedIndex = 0; }
             Home.Visibility = Show(route.Id == "Home");

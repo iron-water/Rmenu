@@ -1,41 +1,29 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0-windows</TargetFramework>
-    <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Rmemu</RootNamespace>
-    <AssemblyName>Rmemu</AssemblyName>
-    <StartupObject>Rmemu.Program</StartupObject>
+    <AssemblyName>Rmemu.Core</AssemblyName>
     <Version>3.3.3.1</Version>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
-    <ApplicationIcon>Properties\AppIcon.ico</ApplicationIcon>
-    <ApplicationManifest>Properties\App.manifest</ApplicationManifest>
-    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
     <Deterministic>true</Deterministic>
     <CheckForOverflowUnderflow Condition="'$(Configuration)' == 'Debug'">true</CheckForOverflowUnderflow>
-    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
-    <!-- WinForms and COM shell integration require the managed Windows desktop runtime. -->
-    <PublishAot>false</PublishAot>
-    <PublishTrimmed>false</PublishTrimmed>
+
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Update="Properties\Resources.Designer.cs">
-      <AutoGen>true</AutoGen>
-      <DesignTime>true</DesignTime>
-      <DependentUpon>Resources.resx</DependentUpon>
-    </Compile>
+    <!-- The registration workflow rejects executable/import types, including .reg. -->
+    <EmbeddedResource Include="Properties\Resources\ShellNew\0.*" Exclude="Properties\Resources\ShellNew\0.reg" LogicalName="Rmemu.ShellNew.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Properties\Resources\Texts\*" LogicalName="Rmemu.Texts.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Workspace\MenuAliases.xml" LogicalName="Rmemu.Workspace.MenuAliases.xml" />
-    <EmbeddedResource Update="Properties\Resources.resx">
-      <Generator>ResXFileCodeGenerator</Generator>
-      <LastGenOutput>Resources.Designer.cs</LastGenOutput>
-    </EmbeddedResource>
+
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="..\languages\**\*" Exclude="..\languages\zh-CN.ini">
+    <Content Include="..\languages\ar-DZ عربية" Link="Config\Languages\ar-DZ.ini" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Two upstream language sources contain invalid UTF-8 replacement characters and NULs. -->
+    <Content Include="..\languages\*.ini" Exclude="..\languages\zh-CN.ini;..\languages\pt-BR.ini;..\languages\ru-RU.ini">
       <Link>Config\Languages\%(RecursiveDir)%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>

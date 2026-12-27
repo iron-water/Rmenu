@@ -10,7 +10,7 @@ using System.Threading;
 namespace Rmemu.Workspace;
 
 /// <summary>Read one level of a static cascade. Never activate a handler or load a provider's icon or string DLL.</summary>
-internal static class CascadeCatalog
+internal static partial class CascadeCatalog
 {
     private const string UserClasses = @"HKEY_CURRENT_USER\Software\Classes\";
     private const string MachineClasses = @"HKEY_LOCAL_MACHINE\Software\Classes\";
@@ -34,12 +34,16 @@ internal static class CascadeCatalog
     };
     private static readonly HashSet<string> Dynamic = new(Names)
     {
-        "ExplorerCommandHandler", "DelegateExecute", "DropTarget", "CommandStateHandler", "VerbHandler", "CommandHandler"
+        "ExplorerCommandHandler", "DelegateExecute", "DropTarget", "CommandStateHandler", "VerbHandler", "CommandHandler",
+        "ExtendedSubCommands", "ProgrammaticID"
     };
     // A read-only branch can be inspected further without exposing a write target. Track ancestry across repeated Expand calls.
     private sealed record Branch(string Path, string[] Ancestors);
 
     internal static IReadOnlyList<MenuEntry> Expand(MenuEntry parent, CancellationToken token)
+        => TryOpen(parent, token)?.Rows ?? ExpandCore(parent, false, token);
+
+    private static IReadOnlyList<MenuEntry> ExpandCore(MenuEntry parent, bool writable, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if(parent == null || parent.Action != null) return [];
@@ -66,7 +70,7 @@ internal static class CascadeCatalog
                 path = state.Path;
                 ancestors = [];
                 if(!SafeParent(path, out bool user)) return [];
-                local = user && parent.CanToggle && parent.Enabled == state.Visible && Names.Equals(parent.Source, target.RegPath)
+                local = writable && user && parent.CanToggle && parent.Enabled == state.Visible && Names.Equals(parent.Source, target.RegPath)
                     && Ordinary(RegistryEx.GetKeyName(path));
             }
             token.ThrowIfCancellationRequested();
@@ -79,12 +83,13 @@ internal static class CascadeCatalog
             if(references is string list && !string.IsNullOrWhiteSpace(list))
             {
                 // Preserve the command store's order, separators, repeats and broken references. It is shared by multiple menus.
-                using var store = RegistryEx.GetRegistryKey(ShellTarget.CommandStorePath);
+                string storePath = ReferenceStore(path);
+                using var store = RegistryEx.GetRegistryKey(storePath);
                 foreach(string name in list.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
                 {
                     token.ThrowIfCancellationRequested();
                     if(name == "|") rows.Add(Separator(path, rows.Count));
-                    else ReadChild(rows, store, ShellTarget.CommandStorePath, name, false, trail, token);
+                    else ReadChild(rows, store, storePath, name, false, trail, token);
                 }
             }
             else
@@ -100,7 +105,7 @@ internal static class CascadeCatalog
                 if(group == null) return [];
                 local = local && key.SubKeyCount == 1 && !key.GetValueNames().Any(Dynamic.Contains)
                     && Raw(group, "") is null or "" && parent.Target.CanToggle(out _);
-                foreach(string name in group.GetSubKeyNames())
+                foreach(string name in group.GetSubKeyNames().OrderBy(name => name, Names))
                 {
                     token.ThrowIfCancellationRequested();
                     ReadChild(rows, group, shell, name, local, trail, token);
@@ -119,28 +124,22 @@ internal static class CascadeCatalog
 
     internal static void Toggle(MenuEntry parent, MenuEntry child, CancellationToken token)
     {
-        // The parent and branch selection are part of the operation. Journal the complete parent so that
-        // changing a default command or redirecting the submenu invalidates the operation and its undo.
         token.ThrowIfCancellationRequested();
-        if(parent?.Target is not { IsSubItem: false, HandlerId: null } root || !parent.CanToggle
-            || child?.Target is not { IsSubItem: true, HandlerId: null } target || !child.CanToggle
-            || !SafeParent(root.RegPath, out bool user) || !user)
-            throw new InvalidOperationException(AppString.W("NoSafeRestore"));
-        var before = ChangeHistory.CaptureSnapshot(root.RegPath, shallow: false);
-        string name = RegistryEx.GetKeyName(target.RegPath);
-        if(before == null || !before.Children.TryGetValue("shell", out var group) || !group.Children.TryGetValue(name, out var verb)
-            || !Names.Equals(root.RegPath + @"\shell\" + name, target.RegPath)
-            || !Expand(parent, token).Any(candidate => candidate == child)
-            || target.ReadVisibility(target.RegPath, verb) != child.Enabled.Value)
+        if(child == null || !Owners.TryGetValue(child, out var editor) || !ReferenceEquals(parent, editor.Parent))
             throw new IOException(AppString.W("KeyChangedElsewhere"));
-        target.EnsureCanToggle(target.RegPath, child.Enabled.Value, false, verb);
-        var after = ChangeHistory.CloneNode(before);
-        after.Children["shell"].Children[name] = target.CreateVisibilitySnapshot(verb, !child.Enabled.Value);
-        var plan = new List<RegistryHistoryChange> { ChangeHistory.PlanChange(root.RegPath, before, after) };
-        if(ShellTarget.OtherStorage(root.RegPath) is string other) plan.Add(new RegistryHistoryChange { Path = other });
-        token.ThrowIfCancellationRequested();
-        if(!ChangeHistory.TryApplyChanges(AppString.W(child.Enabled.Value ? "HistoryDisable" : "HistoryEnable", child.Title),
-            target.RegPath, plan.ToArray(), out string error)) throw new IOException(error);
+        editor.Toggle(child, token);
+    }
+
+    // A regression fixture may supply its own command store. No caller can redirect a production source.
+    private static string ReferenceStore(string parent)
+    {
+        if(parent.StartsWith(Isolated, StringComparison.OrdinalIgnoreCase) && SafeParent(parent, out bool isolated) && isolated)
+        {
+            string path = RegistryEx.GetParentPath(RegistryEx.GetParentPath(parent)) + @"\CommandStore\shell";
+            using var fixture = RegistryEx.GetRegistryKey(path);
+            if(fixture != null) return path;
+        }
+        return ShellTarget.CommandStorePath;
     }
 
     private static object Raw(RegistryKey key, string name) => key.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
@@ -169,9 +168,7 @@ internal static class CascadeCatalog
         if(!current && !root.StartsWith(MachineClasses, StringComparison.OrdinalIgnoreCase)) return false;
         string relative = root[(current ? UserClasses.Length : MachineClasses.Length)..];
         if(!SafeClassPath(relative)) return false;
-        string[] parts = relative.Split('\\');
-        user = current && (WritableRoots.Contains(relative) || parts.Length == 2 && Names.Equals(parts[0], "SystemFileAssociations")
-            && parts[1].StartsWith('.') && parts[1].Length > 1);
+        user = current && (WritableRoots.Contains(relative) || CommandEditorSession.IsSupportedVerb(path[UserClasses.Length..]));
         return true;
     }
 
@@ -214,7 +211,7 @@ internal static class CascadeCatalog
             ShellTarget target = null;
             bool? enabled = null;
             string reason = AppString.W("NoSafeRestore");
-            if(local && !branch && Ordinary(name) && flags is null or 0 && key.SubKeyCount == 1
+            if(local && !branch && Ordinary(name) && (flags == null || flags is int value && (value & ~0x60) == 0) && key.SubKeyCount == 1
                 && !string.IsNullOrWhiteSpace(line) && command.ValueCount == 1 && command.SubKeyCount == 0
                 && command.GetValueKind("") is RegistryValueKind.String or RegistryValueKind.ExpandString
                 && !key.GetValueNames().Any(Dynamic.Contains) && Raw(key, "HideBasedOnVelocityId") is null or 0x639bc8

@@ -10,7 +10,7 @@ using System.Security.Principal;
 
 namespace Rmemu.Workspace
 {
-    /// <summary>A preview binds the extension and its existing type. The sole write is a new NullFile template.</summary>
+    /// <summary>A preview binds the extension and its existing type. A template is either an embedded file image or an explicit NullFile.</summary>
     internal sealed class ShellNewRegistration
     {
         private const string User = @"HKEY_CURRENT_USER\Software\Classes";
@@ -33,12 +33,15 @@ namespace Rmemu.Workspace
         internal string StoragePath => userRoot + "\\" + Extension + @"\ShellNew";
         internal string Description => Pick("添加空白文件模板", "Add blank file template") + " · " + Extension;
 
-        internal static ShellNewRegistration Inspect(string extension) => new(extension, null);
+        private readonly byte[] data;
+        internal int TemplateLength => data?.Length ?? 0;
+
+        internal static ShellNewRegistration Inspect(string extension, bool useTemplate = true) => new(extension, null, useTemplate);
 
         // Tests use three simulated stores strictly below one randomized HKCU fixture. No caller supplies a path.
-        internal static ShellNewRegistration InspectFixture(string extension, Guid fixture) => new(extension, fixture);
+        internal static ShellNewRegistration InspectFixture(string extension, Guid fixture, bool useTemplate = true) => new(extension, fixture, useTemplate);
 
-        private ShellNewRegistration(string extension, Guid? fixture)
+        private ShellNewRegistration(string extension, Guid? fixture, bool useTemplate)
         {
             if(string.IsNullOrEmpty(extension)) throw InvalidExtension();
             Extension = extension.StartsWith('.') ? extension : "." + extension;
@@ -50,6 +53,16 @@ namespace Rmemu.Workspace
             userRoot = isolated ? root + @"\User" : User;
             machineRoot = isolated ? root + @"\Machine" : Machine;
             explorerRoot = isolated ? root + @"\Explorer" : Explorer;
+            if(useTemplate)
+            {
+                using Stream image = typeof(ShellNewRegistration).Assembly.GetManifestResourceStream("Rmemu.ShellNew.0" + Extension.ToLowerInvariant());
+                if(image != null)
+                {
+                    if(image.Length is <= 0 or > 65536) throw new InvalidDataException(AppString.W("VerifyFailed"));
+                    data = new byte[image.Length];
+                    image.ReadExactly(data);
+                }
+            }
             original = Read(false);
         }
 
@@ -89,14 +102,18 @@ namespace Rmemu.Workspace
                     "The New menu order or registration location is locked. Unlock it first."));
         }
 
-        private static void CheckTemplates(RegistryKey parent, bool allowCreated, bool nested)
+        private bool MatchesTemplate(RegistryKey active) => data == null
+            ? active.GetValue("NullFile") is "" && active.GetValueKind("NullFile") == RegistryValueKind.String
+            : active.GetValue("Data") is byte[] actual && actual.AsSpan().SequenceEqual(data) && active.GetValueKind("Data") == RegistryValueKind.Binary;
+
+        private void CheckTemplates(RegistryKey parent, bool allowCreated, bool nested)
         {
             if(parent == null) return;
             using var active = parent.OpenSubKey("ShellNew");
             using var disabled = parent.OpenSubKey("-ShellNew");
             if(disabled != null || active != null && !allowCreated) throw Duplicate();
             if(allowCreated && (active == null || active.ValueCount != 1 || active.SubKeyCount != 0
-                || active.GetValue("NullFile") is not "" || active.GetValueKind("NullFile") != RegistryValueKind.String))
+                || !MatchesTemplate(active)))
                 throw new IOException(AppString.W("VerifyFailed"));
             if(!nested) return;
             // A disabled or older ProgID-specific template must not be hidden by a new direct one.
@@ -149,7 +166,8 @@ namespace Rmemu.Workspace
         {
             if(Read(false) != original) throw Conflict();
             var template = new RegistryHistoryNode();
-            template.Values.Add(ChangeHistory.EncodeValue("NullFile", RegistryValueKind.String, ""));
+            template.Values.Add(data == null ? ChangeHistory.EncodeValue("NullFile", RegistryValueKind.String, "")
+                : ChangeHistory.EncodeValue("Data", RegistryValueKind.Binary, data));
             var change = ChangeHistory.PlanChange(StoragePath, null, template);
             string expected = original.UserKey ? StoragePath : RegistryEx.GetParentPath(StoragePath);
             if(!Names.Equals(change.Path, expected)) throw Conflict();

@@ -136,7 +136,7 @@ namespace Rmemu.Platform
             Encoding encoding = File.Exists(FilePath) ? EncodingType.GetType(FilePath) : Encoding.Unicode;
             AtomicText.WriteAllLines(FilePath, lines.ToArray(), encoding);
 
-            if(DeleteFileWhenEmpty && lines.TrueForAll(line => line.IsNullOrWhiteSpace()))
+            if(DeleteFileWhenEmpty && lines.TrueForAll(string.IsNullOrWhiteSpace))
             {
                 File.Delete(FilePath);
             }

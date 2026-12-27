@@ -1,53 +1,139 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string]$ApplicationDir,
-    [string]$OutputDirectory = "artifacts/winui-review-$(Get-Date -Format yyyyMMdd-HHmmss-fff)",
-    [ValidateSet('zh-CN','en-US')][string]$Language = 'zh-CN'
+    [Parameter(Mandatory)][string] $ApplicationDir,
+    [ValidateNotNullOrEmpty()][string] $OutputDirectory = "artifacts/winui-review-$(Get-Date -Format yyyyMMdd-HHmmss-fff)",
+    [ValidateSet('zh-CN','en-US')][string] $Language = 'zh-CN',
+    [switch] $FullReview,
+    [ValidateRange(1,2147483)][int] $TimeoutSeconds = 150
 )
-$ErrorActionPreference='Stop'
-if (-not [Environment]::UserInteractive) { throw 'An interactive desktop is required.' }
-if (([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use an unelevated process.' }
-$source = (Resolve-Path -LiteralPath $ApplicationDir).Path
-$output = [IO.Path]::GetFullPath($OutputDirectory)
-if (Test-Path -LiteralPath $output) { throw 'Choose an unused results directory.' }
-if (-not (Test-Path -LiteralPath (Join-Path $source 'MainWindow.xbf'))) { throw 'Pass the WinUI output directory.' }
-$dir = Join-Path ([IO.Path]::GetTempPath()) ("Rmemu.WinUITest-"+[guid]::NewGuid().ToString('N'))
-New-Item -Path $dir -ItemType Directory | Out-Null
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'isolated-copy.ps1')
+
+function Assert-DesktopReport($Report) {
+    if ($Report.passed -isnot [bool] -or !$Report.passed) { throw "UI check failed. $($Report.failure)" }
+    if ($Report.runId -cne $copy.Id -or $Report.language -ne $Language -or $Report.fullReview -ne $FullReview.IsPresent) { throw 'Unexpected test run or language.' }
+    if (!$Report.iconChecked -or $Report.fixtureToggleRequests -ne 1 -or $Report.unexpectedToggleRequests -ne 0 -or $Report.unknownRows -ne 250 -or
+        $Report.realized.Count -ne 4 -or !$Report.windowRestored -or !$Report.guardFixture -or !$Report.narrowWidthDip) { throw 'UI coverage is incomplete.' }
+    $routes = 'Home','File','Folder','Directory','Background','Desktop','Drive','AllObjects','Computer','RecycleBin','Library','ShellNew','SendTo','OpenWith',
+        'WinX','CustomExtension','PerceivedType','DirectoryType','LnkFile','UwpLnk','ExeFile','UnknownType','Analyze','Global','Modern','EnhanceMenu',
+        'DetailedEdit','DragDrop','CommandStore','CustomRegPath','GuidBlocked','IE','Guard','History','Settings','Languages','Dictionaries','About'
+    foreach ($route in $routes) {
+        if ($Report.$route.loadIssues -ne 0) { throw "Missing or failed route $route" }
+    }
+    $screens = @('home','home-Light','home-Dark','Directory','Guard','guard-fixture','History','Settings','narrow','Modern','Analyze')
+    $passes = if ($FullReview) { 4 } else { 1 }
+    if ($Report.visits.Count -ne $passes * $Report.routes.Count -or $Report.routes.Count -lt $routes.Count) { throw 'Incomplete route coverage.' }
+    $seen = @{}
+    foreach ($visit in $Report.visits) {
+        $name = if ($FullReview) { "$($visit.theme)-$($visit.size)-$($visit.route)" } else { $visit.route }
+        if ($seen[$name] -or $visit.metrics.loadIssues -ne 0 -or $visit.widthDip -le 0 -or $visit.heightDip -le 0) { throw "Invalid visit $name" }
+        $seen[$name] = $true
+    }
+    foreach ($route in $routes) {
+        if (!$FullReview) {
+            if (!$seen[$route]) { throw "Missing visit $route" }
+            continue
+        }
+        foreach ($prefix in 'Light-compact','Light-desktop','Dark-compact','Dark-desktop') {
+            if (!$seen["$prefix-$route"]) { throw "Missing visit $prefix-$route" }
+            $screens += "$prefix-$route"
+        }
+    }
+    if ($FullReview) { $screens += 'fixture-toggle-restored','fixture-history' }
+    foreach ($name in $screens) {
+        if (!(Test-Path -LiteralPath (Join-Path $copy.Checks "$name.png") -PathType Leaf)) { throw "Missing screenshot $name" }
+    }
+    foreach ($scene in 'File','Directory','OpenWith','IE','CustomExtension','DragDrop','Modern','ShellNew','SendTo','WinX') {
+        $expected = if ($scene -in 'ShellNew','SendTo','WinX') { 2 } else { 1 }
+        if (@($Report.dialogsCanceled | Where-Object { $_ -eq $scene }).Count -ne $expected * $passes) { throw "Unexpected canceled dialog count on $scene" }
+    }
+    if (!$FullReview) {
+        if ($Report.writes -ne 0) { throw 'Unexpected changes during read-only review.' }
+        return
+    }
+    if (!$Report.fixtureTogglePassed -or $Report.writes -ne 2 -or ($Report.fixtureReadback -join ',') -ne 'True,False,True') { throw 'Missing fixture transitions.' }
+    $entries = ([IO.File]::ReadAllText($copy.Journal) | ConvertFrom-Json).Entries
+    if ($entries.Count -ne 2) { throw 'Expected exactly two fixture transactions.' }
+    $path = "HKEY_CURRENT_USER\$fixtureKey\shell\DesktopFixture"
+    foreach ($entry in $entries) {
+        if (!$entry.IsUndoable -or $entry.IsUndone -or $entry.Target -ne $path -or $entry.FileChange -or
+            $entry.RegistryChanges.Count -ne 1 -or $entry.RegistryChanges[0].Path -ne $path) { throw 'Unexpected transaction outside the fixture.' }
+    }
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$fixtureKey\shell\DesktopFixture")
+    try {
+        if (!$key -or $key.GetValue('MUIVerb') -ne $copy.Id -or $key.GetValueNames().Count -ne 1) { throw 'Fixture was not restored.' }
+    }
+    finally { if ($key) { $key.Dispose() } }
+}
+
+$copy = New-CheckCopy $ApplicationDir $OutputDirectory $Language
+$fixtureKey = "Software\Rmemu.DesktopChecks\$($copy.Id)"
+$created = $false
+$runner = $null
+$summary = [ordered]@{ StartedUtc=[DateTime]::UtcNow; Completed=$false; Issues=[Collections.Generic.List[string]]::new();
+    ConfigDirectory=$copy.Config; StartupEntryPoint='Rmemu.exe'; FullReview=$FullReview.IsPresent; FixtureTogglePassed=$false }
 try {
-    Get-ChildItem -LiteralPath $source -Force | Where-Object { $_.Name -ne 'Config' } | Copy-Item -Destination $dir -Recurse
-    $config = Join-Path $dir 'Config'
-    $checks = Join-Path $config 'Checks'
-    New-Item -Path $checks -ItemType Directory -Force | Out-Null
-    # Use the actual output resources. A checkout must not mask a missing language or dictionary in a package.
-    $languages=Join-Path $source 'Config\Languages'
-    foreach ($fileName in 'zh-CN.ini','en-US.ini') {
-        if (!(Test-Path -LiteralPath (Join-Path $languages $fileName) -PathType Leaf)) { throw "Missing $fileName" }
+    $start = New-CheckStartInfo $copy
+    $start.ArgumentList.Add('--desktop-check')
+    $start.Environment['RMEMU_DESKTOP_CHECK_ID'] = $copy.Id
+    $start.Environment['RMEMU_DESKTOP_FULL_REVIEW'] = if ($FullReview) { '1' } else { '0' }
+    if ($FullReview) {
+        $existing = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($fixtureKey)
+        if ($existing) { $existing.Dispose(); throw 'Fixture key already exists.' }
+        $root = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($fixtureKey)
+        $created = $true
+        try {
+            $verb = $root.CreateSubKey('shell\DesktopFixture')
+            try {
+                $verb.SetValue('MUIVerb', $copy.Id)
+                $command = $verb.CreateSubKey('command')
+                try { $command.SetValue('', 'desktop-checks-never-execute.exe') }
+                finally { $command.Dispose() }
+            }
+            finally { $verb.Dispose() }
+        }
+        finally { $root.Dispose() }
     }
-    Copy-Item -LiteralPath $languages -Destination (Join-Path $config 'Languages') -Recurse
-    $web = Join-Path $config 'Dictionaries\Web'
-    New-Item -ItemType Directory -Path $web -Force | Out-Null
-    foreach ($item in 'GuidInfosDic.ini','UwpModeItemsDic.xml','EnhanceMenusDic.xml','DetailedEditDic.xml') {
-        Copy-Item -LiteralPath (Join-Path $source "Config\Dictionaries\Web\$item") -Destination $web
-    }
-    $ini = Join-Path $config 'Config.ini'
-    [IO.File]::WriteAllText($ini,"[General]`r`nLanguage=$Language`r`nShowAdvancedTools=1`r`nHideDisabledItems=0`r`nUpdateFrequency=-1`r`nGuardAutoWatch=0`r`n",[Text.Encoding]::Unicode)
-    $before = (Get-FileHash -LiteralPath $ini).Hash
-    $runner = Start-Process -FilePath (Join-Path $dir 'Rmemu.WinUI.exe') -ArgumentList '--desktop-check' -WorkingDirectory $dir -PassThru
-    if (-not $runner.WaitForExit(150000)) { $runner.Kill(); $runner.WaitForExit(); throw 'WinUI check timed out' }
-    [IO.Directory]::CreateDirectory($output) | Out-Null
-    Get-ChildItem -LiteralPath $checks -File | Copy-Item -Destination $output
-    $log=Join-Path $config 'Error.log'
-    if(Test-Path -LiteralPath $log){ Copy-Item -LiteralPath $log -Destination $output; [IO.File]::ReadAllText($log) | Write-Output }
+    $runner = [Diagnostics.Process]::Start($start)
+    if (!$runner.WaitForExit($TimeoutSeconds * 1000)) { throw "WinUI check exceeded $TimeoutSeconds seconds." }
     if ($runner.ExitCode -ne 0) { throw "UI exited with $($runner.ExitCode)" }
-    $report = [IO.File]::ReadAllText((Join-Path $output 'ui-results.json')) | ConvertFrom-Json
-    if (-not $report.passed) { throw $report.failure }
-    if ((Get-FileHash -LiteralPath $ini).Hash -ne $before -or (Test-Path -LiteralPath (Join-Path $config 'Backup\ChangeHistory.json'))) { throw 'Unexpected configuration or journal changes' }
-    if ($report.fixtureToggleRequests -ne 1 -or $report.writes -ne 0 -or $report.unexpectedToggleRequests -ne 0) { throw 'Invalid toggle count' }
-    if ($report.dialogsCanceled.Count -ne 9 -or $report.realized.Count -ne 4) { throw 'UI check coverage is incomplete' }
-    if ($null -eq $report.EnhanceMenu -or $null -eq $report.GuidBlocked) { throw 'Advanced pages did not run' }
-    Write-Output ("Verified WinUI. Realized {0}. Global {1} rows in {2} ms. Results {3}" -f ($report.realized -join ','),$report.Global.rows,$report.Global.durationMs,$output)
+    $report = [IO.File]::ReadAllText((Join-Path $copy.Checks 'ui-results.json')) | ConvertFrom-Json
+    Assert-DesktopReport $report
+    $summary.FixtureTogglePassed = $report.fixtureTogglePassed
+    $summary.DeviceDpi = $report.deviceDpi
+    $summary.Routes = $report.routes
+    $summary.Visits = $report.visits
+    $summary.Modals = $report.dialogsCanceled
+    $summary.ScreenshotFiles = $report.screenshots
+    $summary.Limits = $report.limits
+    $summary.Completed = $true
 }
+catch { $summary.Issues.Add("Line $($_.InvocationInfo.ScriptLineNumber) - $($_.Exception.Message)") }
 finally {
-    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+    if ($runner) {
+        try {
+            if (!$runner.HasExited) { $runner.Kill(); if (!$runner.WaitForExit(5000)) { throw 'Could not stop the test app.' } }
+        }
+        catch { $summary.Issues.Add($_.Exception.Message) }
+        finally { $runner.Dispose() }
+    }
+    if ($created) {
+        try { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($fixtureKey, $true) }
+        catch { $summary.Issues.Add("Cleanup failed for HKCU\$fixtureKey. $($_.Exception.Message)") }
+    }
+    try {
+        Get-ChildItem -LiteralPath $copy.Checks -File | Copy-Item -Destination $copy.Output
+        Assert-CheckIsolation $copy -AllowFixtureJournal:$FullReview
+        if ((Get-FileHash -LiteralPath $copy.Ini).Hash -ne $copy.Hash) { throw 'Unexpected settings change.' }
+    }
+    catch { $summary.Issues.Add($_.Exception.Message) }
+    try { Remove-Item -LiteralPath $copy.Run -Recurse -Force }
+    catch { $summary.Issues.Add($_.Exception.Message) }
+    $summary.UpdatedUtc = [DateTime]::UtcNow
+    $summary.ErrorCount = $summary.Issues.Count
+    $summary.Completed = $summary.Completed -and !$summary.ErrorCount
+    $summary | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath (Join-Path $copy.Output 'report.json') -Encoding utf8
 }
+if (!$summary.Completed) { throw "Desktop checks failed. $($summary.Issues -join ' / ') See $($copy.Output)\report.json" }
+Write-Output ("Verified WinUI. Visits {0}. Dialogs {1}. Global {2} rows in {3} ms. Results {4}" -f $summary.Visits.Count,$summary.Modals.Count,$report.Global.rows,$report.Global.durationMs,$copy.Output)

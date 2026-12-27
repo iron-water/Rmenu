@@ -45,6 +45,8 @@ internal static class CommandEditorChecks
         foreach(string argument in new[] { null, "", ".", "..", @".txt\shell", "a/command", "*", "a\0b", new string('a', 255) })
             Check(!CommandEditorSession.CanCreate("CustomExtension", argument), "invalid extension");
 
+        CheckLaunchTemplates();
+
         // A unique, otherwise unused test association. Even when running elevated no machine key may be written.
         string extension = ".Rmemu.Regression." + Guid.NewGuid().ToString("N");
         string fixture = @"Software\Classes\SystemFileAssociations\" + extension;
@@ -85,6 +87,7 @@ internal static class CommandEditorChecks
             Undo();
             Check(CommandEditorSession.Open(item).Fields == fields, "delete undo lost command data");
             CheckNewOptions(extension, fields);
+            CheckNewSubmenu(extension, fields);
             CheckExisting(fixture, mergedRoot);
             // Remove only temporary siblings before undoing the original creation, including any new ancestor keys.
             using(var shell = Registry.CurrentUser.OpenSubKey(fixture + @"\shell", true))
@@ -93,6 +96,42 @@ internal static class CommandEditorChecks
             Check(created.IsUndone && ChangeHistory.CaptureSnapshot(userRoot) == null, "creation undo left empty ancestors");
         }
         finally { Registry.CurrentUser.DeleteSubKeyTree(fixture, false); }
+    }
+
+    private static void CheckLaunchTemplates()
+    {
+        string line = CommandEditorSession.ShellExecuteCommand(@"C:\My tools\editor.exe", "\"%1\"", "edit", 3);
+        Check(line == "mshta vbscript:createobject(\"shell.application\").shellexecute(\"C:\\My tools\\editor.exe\",\"\"\"%1\"\"\",\"C:\\My tools\",\"edit\",3)(close)",
+            "ShellExecute template or embedded double quotes");
+        foreach(string verb in new[] { "open", "runas", "edit", "print", "find", "explore" })
+            Check(CommandEditorSession.ShellExecuteCommand("tool", null, verb, 10, "").EndsWith($"\"{verb}\",10)(close)"), "verb " + verb);
+        Refuses<ArgumentException>(() => CommandEditorSession.ShellExecuteCommand("tool", "", "unknown", 0), "an invalid ShellExecute verb");
+        Refuses<ArgumentException>(() => CommandEditorSession.ShellExecuteCommand("tool", "", "open", 11), "an invalid window style");
+        Refuses<ArgumentException>(() => CommandEditorSession.ShellExecuteCommand("tool", "\r\n", "open", 1), "multiline arguments");
+    }
+
+    private static void CheckNewSubmenu(string extension, CommandFields fields)
+    {
+        var session = CommandEditorSession.New("CustomExtension", extension);
+        var row = Row(session.StoragePath);
+        Check(session.CanCreateSubmenu && session.SuggestedArguments == "\"%1\"" && !CascadeCatalog.HasSubmenu(row), "new submenu source");
+        Refuses<ArgumentException>(() => session.Save(fields, session.Options, true), "a submenu with a direct command");
+        Check(session.Save(fields with { Command = "" }, session.Options, true), "creating an empty submenu");
+        var rows = CascadeCatalog.Expand(row, default);
+        var editor = CascadeCatalog.GetEditor(row, rows);
+        Check(rows.Count == 0 && CascadeCatalog.HasSubmenu(row) && editor is { CanReference: true, IsPublic: false }
+            && !CommandEditorSession.CanEdit(row) && Registry.GetValue(row.Source, "SubCommands", null) is ""
+            && Registry.GetValue(row.Source, "NeverDefault", null) is "" && ChangeHistory.CaptureSnapshot(row.Source + @"\command") == null,
+            "empty cascade must be discoverable without creating a command");
+        var group = editor.Properties(default);
+        Check(group.IsSubmenu && group.Fields.Title == fields.Title && group.Fields.Icon == fields.Icon, "parent properties were not loaded");
+        Refuses<InvalidOperationException>(() => group.Save(fields, group.Options, false), "converting a cascade to a command");
+        Check(group.Save(group.Fields with { Title = "Updated" }, group.Options with { OnlyWithShift = true })
+            && Registry.GetValue(row.Source, "MUIVerb", null) is "Updated" && Registry.GetValue(row.Source, "Extended", null) is ""
+            && Registry.GetValue(row.Source, "SubCommands", null) is "", "parent properties changed the submenu structure");
+        Undo();
+        Undo();
+        Check(ChangeHistory.CaptureSnapshot(session.StoragePath) == null, "submenu creation undo left a key");
     }
 
     private static void CheckNewOptions(string extension, CommandFields fields)

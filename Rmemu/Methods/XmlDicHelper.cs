@@ -1,92 +1,13 @@
-﻿using Rmemu.Platform;
-using Microsoft.Win32;
+﻿using Microsoft.Win32;
 using System;
-using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Text;
 using System.Xml;
 
 namespace Rmemu.Methods
 {
     static class XmlDicHelper
     {
-        public static readonly List<XmlDocument> EnhanceMenusDic = new List<XmlDocument>();
-        public static readonly List<XmlDocument> DetailedEditDic = new List<XmlDocument>();
-        public static readonly List<XmlDocument> UwpModeItemsDic = new List<XmlDocument>();
-        public static readonly Dictionary<string, bool> EnhanceMenuPathDic
-            = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        public static readonly Dictionary<Guid, bool> DetailedEditGuidDic = new Dictionary<Guid, bool>();
-
-        /// <summary>重新加载字典</summary>
-        public static void ReloadDics()
-        {
-            XmlDocument LoadXml(string xmlPath)
-            {
-                if(!File.Exists(xmlPath)) return null;
-                try
-                {
-                    XmlDocument doc = new XmlDocument();
-                    Encoding encoding = EncodingType.GetType(xmlPath);
-                    string xml = File.ReadAllText(xmlPath, encoding).Trim();
-                    doc.LoadXml(xml);
-                    return doc;
-                }
-                catch(Exception e)
-                {
-                    AppMessageBox.Show(e.Message + "\n" + xmlPath);
-                    return null;
-                }
-            }
-
-            void LoadDic(List<XmlDocument> dic, string webPath, string userPath, string defaultContent)
-            {
-                if(!File.Exists(webPath))
-                {
-                    //启动早期调用：写默认字典失败也必须能继续启动，不能抛到 Application.Run 之前。
-                    try { AtomicText.WriteAllText(webPath, defaultContent, Encoding.Unicode); }
-                    catch(Exception e) { AppMessageBox.Show(e.Message + "\n" + webPath); }
-                }
-                dic.Clear();
-                dic.Add(LoadXml(webPath));
-                dic.Add(LoadXml(userPath));
-            }
-
-            LoadDic(UwpModeItemsDic, AppConfig.WebUwpModeItemsDic,
-                AppConfig.UserUwpModeItemsDic, Properties.Resources.UwpModeItemsDic);
-            LoadDic(EnhanceMenusDic, AppConfig.WebEnhanceMenusDic,
-                AppConfig.UserEnhanceMenusDic, Properties.Resources.EnhanceMenusDic);
-            LoadDic(DetailedEditDic, AppConfig.WebDetailedEditDic,
-                AppConfig.UserDetailedEditDic, Properties.Resources.DetailedEditDic);
-
-            EnhanceMenuPathDic.Clear();
-            for(int i = 0; i < 2; i++)
-            {
-                XmlDocument doc = EnhanceMenusDic[i];
-                if(doc?.DocumentElement == null) continue;
-                foreach(XmlNode pathXN in doc.SelectNodes("Data/Group/RegPath"))
-                {
-                    if(EnhanceMenuPathDic.ContainsKey(pathXN.InnerText)) continue;
-                    EnhanceMenuPathDic.Add(pathXN.InnerText, i == 1);
-                }
-            }
-
-            DetailedEditGuidDic.Clear();
-            for(int i = 0; i < 2; i++)
-            {
-                XmlDocument doc = DetailedEditDic[i];
-                if(doc?.DocumentElement == null) continue;
-                foreach(XmlNode guidXN in doc.SelectNodes("Data/Group/Guid"))
-                {
-                    if(GuidEx.TryParse(guidXN.InnerText, out Guid guid))
-                    {
-                        if(DetailedEditGuidDic.ContainsKey(guid)) continue;
-                        DetailedEditGuidDic.Add(guid, i == 1);
-                    }
-                }
-            }
-        }
-
         public static bool JudgeOSVersion(XmlNode itemXN)
         {
             bool JudgeOne(XmlNode osXN)
@@ -141,6 +62,7 @@ namespace Rmemu.Methods
 
         public static byte[] ConvertToBinary(string value)
         {
+            if(string.IsNullOrWhiteSpace(value)) return null;
             try
             {
                 string[] strs = value.Split(' ');
@@ -151,7 +73,7 @@ namespace Rmemu.Methods
                 }
                 return bs;
             }
-            catch { return null; }
+            catch(Exception ex) when(ex is FormatException or OverflowException or ArgumentException) { return null; }
         }
 
         public static RegistryValueKind GetValueKind(string type, RegistryValueKind defaultKind)

@@ -30,7 +30,6 @@
                                 <MenuFlyoutSeparator />
                                 <MenuFlyoutItem x:Name="RestartShell" Click="RestartShellClick" />
                                 <MenuFlyoutItem x:Name="Elevate" Click="ElevateClick" />
-                                <MenuFlyoutItem x:Name="Classic" Click="ClassicClick" />
                             </MenuFlyout>
                         </Button.Flyout>
                     </Button>
@@ -42,7 +41,7 @@
                             <DropDownButton.Flyout>
                                 <MenuFlyout>
                                     <MenuFlyoutItem x:Name="MenuFolder" Click="MenuFolderClick" />
-                                    <MenuFlyoutItem x:Name="LegacyFileActions" Click="ClassicClick" />
+                                    <MenuFlyoutItem x:Name="ManageShortcuts" Click="ManageShortcutsClick" />
                                 </MenuFlyout>
                             </DropDownButton.Flyout>
                         </DropDownButton>

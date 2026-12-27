@@ -7,7 +7,6 @@ using Microsoft.UI.Xaml.Controls;
 using Rmemu.Methods;
 using Rmemu.Platform;
 using Rmemu.Workspace;
-using UAWebClient = Rmemu.Ui.UAWebClient;
 using static Rmemu.WinUI.Texts;
 
 namespace Rmemu.WinUI.Views;
@@ -24,8 +23,7 @@ public sealed partial class PreferencesView
             Pick("包括增强菜单、详细编辑、软件规则和屏蔽列表。", "Includes enhanced menus, detailed editing, rules and the blocked list."));
         Toggle(Pick("显示完整文件路径", "Show full file paths"),
             () => AppConfig.ShowFilePath, value => AppConfig.ShowFilePath = value,
-            Pick("在菜单列表的详细信息中显示。兼容窗口在鼠标悬停时显示。",
-                "Shown in menu list details here and on hover in the compatibility window."));
+            Pick("在菜单列表的详细信息中显示。", "Shown in menu list details."));
         Toggle(Pick("隐藏已禁用的菜单项", "Hide disabled items"),
             () => AppConfig.HideDisabledItems, value => AppConfig.HideDisabledItems = value);
         Toggle(Pick("隐藏公共引用中的系统菜单", "Hide system items in the command store"),
@@ -39,6 +37,8 @@ public sealed partial class PreferencesView
                 ConfirmClassicMenuAsync);
         Toggle(Pick("保护“打开”菜单项", "Protect the Open menu item"),
             () => AppConfig.ProtectOpenItem, value => AppConfig.ProtectOpenItem = value);
+        Toggle(Pick("允许调整 Win + X 菜单顺序", "Allow reordering the Win + X menu"),
+            () => AppConfig.WinXSortable, value => AppConfig.WinXSortable = value);
 
         Heading(Pick("备份和存储", "Backup and storage"));
         Toggle(Pick("删除菜单时自动备份注册表", "Back up the registry when deleting menus"),
@@ -72,9 +72,6 @@ public sealed partial class PreferencesView
         Toggle(Pick("在新窗口中打开文件资源管理器", "Open File Explorer in a new window"),
             () => AppConfig.OpenMoreExplorer, value => AppConfig.OpenMoreExplorer = value);
         EngineRow();
-        Heading(Pick("兼容窗口", "Compatibility window"));
-        Toggle(Pick("允许调整 Win + X 菜单顺序", "Allow reordering the Win + X menu"),
-            () => AppConfig.WinXSortable, value => AppConfig.WinXSortable = value);
     }
 
     private void ThemeRow()
@@ -90,7 +87,7 @@ public sealed partial class PreferencesView
                 PreferencesChanged?.Invoke();
                 return Task.CompletedTask;
             });
-        Row(label, theme, Pick("与兼容窗口共用。", "Shared with the compatibility window."));
+        Row(label, theme);
     }
 
     private static IOException ReadbackError() => new(Pick("读取到的值与保存的设置不符。", "The saved setting could not be verified."));
@@ -166,7 +163,7 @@ public sealed partial class PreferencesView
                 if (!await ConfirmAsync(Pick("重启资源管理器？", "Restart File Explorer?"),
                     Pick("这会关闭资源管理器窗口并中断文件操作。请先保存工作。", "This closes Explorer windows and can interrupt file operations. Save your work first."),
                     Pick("重启", "Restart"))) return;
-                await Task.Run(ExternalProgram.RestartExplorer);
+                await Task.Run(ShellActions.RestartExplorer);
                 Report(Pick("已请求重启资源管理器", "File Explorer restart requested"));
             }));
     }
@@ -216,25 +213,36 @@ public sealed partial class PreferencesView
     private async Task CheckUpdatesAsync()
     {
         EnsureUpdatesIdle();
-        var files = Task.Run(() => Updater.TryUpdateFiles(out string error) ? null : error ?? Pick("部分文件未更新", "Some files could not be updated"));
-        var release = Task.Run(() =>
+        var files = Updater.UpdateFilesAsync();
+        // Release metadata is optional. Its failure must not hide a file update or prevent a retry.
+        string title, notes;
+        try
         {
             using var client = new UAWebClient();
-            return client.GetWebJsonToXml(AppConfig.GithubLatestApi)?.DocumentElement;
-        });
-        await Task.WhenAll(files, release);
-        if (files.Result == null) PreferencesChanged?.Invoke();
-        string result = files.Result ?? Pick("字典和语言文件已更新。重启 Rmemu 后使用新内容。", "Dictionaries and languages updated. Restart Rmemu to load them.");
-        string tag = release.Result?.SelectSingleNode("tag_name")?.InnerText;
-        string notes = release.Result?.SelectSingleNode("body")?.InnerText;
-        string title = string.IsNullOrWhiteSpace(tag) ? Pick("无法读取最新版本", "Latest release unavailable") : Pick("最新版本 ", "Latest release ") + tag;
+            var release = (await client.GetWebJsonToXmlAsync(AppConfig.GithubLatestApi)).DocumentElement;
+            string tag = release?["tag_name"]?.InnerText;
+            if (string.IsNullOrWhiteSpace(tag)) throw new InvalidDataException(AppString.W("UpstreamVersionUnreadable"));
+            title = Pick("最新版本 ", "Latest release ") + tag;
+            notes = release["body"]?.InnerText;
+        }
+        catch (Exception error)
+        {
+            title = Pick("无法读取最新版本", "Latest release unavailable");
+            notes = error.Message;
+        }
+        string failure = await files;
+        if (failure == null) PreferencesChanged?.Invoke();
+        string result = failure ?? Pick("字典和语言文件已更新。重启 Rmemu 后使用新内容。", "Dictionaries and languages updated. Restart Rmemu to load them.");
         if (currentSection != "Settings" || !IsLoaded) return;
         var summary = new StackPanel { Spacing = 12 };
-        summary.Children.Add(new TextBlock { Text = result, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
-        if (!string.IsNullOrWhiteSpace(notes)) summary.Children.Add(new ScrollViewer
+        summary.Children.Add(new ScrollViewer
         {
-            MaxHeight = 240,
-            Content = new TextBlock { Text = notes, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }
+            MaxHeight = 320,
+            Content = new TextBlock
+            {
+                Text = string.IsNullOrWhiteSpace(notes) ? result : result + "\n\n" + notes,
+                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+            }
         });
         summary.Children.Add(new HyperlinkButton { Content = Pick("在 GitHub 查看发布页", "View release on GitHub"), NavigateUri = new Uri(AppConfig.GithubLatest) });
         var dialog = new ContentDialog
@@ -242,7 +250,7 @@ public sealed partial class PreferencesView
             Title = title, Content = summary, XamlRoot = XamlRoot,
             CloseButtonText = Pick("关闭", "Close"), DefaultButton = ContentDialogButton.Close
         };
-        if (files.Result == null) dialog.PrimaryButtonText = Pick("重启 Rmemu", "Restart Rmemu");
+        if (failure == null) dialog.PrimaryButtonText = Pick("重启 Rmemu", "Restart Rmemu");
         if (await dialog.ShowInWindowAsync() == ContentDialogResult.Primary) RequestRestart();
     }
 }

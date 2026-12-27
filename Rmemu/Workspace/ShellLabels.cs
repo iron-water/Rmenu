@@ -71,6 +71,10 @@ internal sealed class ShellLabels
     }
 
     internal string UwpName(Guid id) => Lookup(id, "UwpName");
+
+    internal string HandlerIcon(Guid id, string fallback) =>
+        user.TryGetValue(id.ToString(), "Icon", out string location) && TryParseIcon(location, out _, out _)
+            ? location : fallback;
     internal string FallbackText(Guid id) => Lookup(id, "Text");
 
     // 只为扫描到的项目查找标签。嵌入资源与外部更新字典相互独立，缓存中不保存当前语言。
@@ -244,6 +248,8 @@ internal sealed class ShellLabels
 
     internal string Handler(Guid id, string file, string package = null)
     {
+        // An explicit local caption is literal and takes priority over a shipped resource string.
+        if(user.TryGetValue(id.ToString(), "Text", out string custom) && !string.IsNullOrWhiteSpace(custom)) return custom;
         string resource = Lookup(id, "ResText");
         if(resource?.StartsWith("@{*?", StringComparison.Ordinal) == true)
             resource = PackageResource(resource, package);

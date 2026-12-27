@@ -122,7 +122,7 @@ public sealed partial class PreferencesView : UserControl
         var button = Command(title, () =>
         {
             if (!Directory.Exists(path)) throw new DirectoryNotFoundException(path);
-            ExternalProgram.OpenDirectory(path);
+            ShellActions.OpenDirectory(path);
             return Task.CompletedTask;
         });
         ToolTipService.SetToolTip(button, path);
@@ -139,7 +139,7 @@ public sealed partial class PreferencesView : UserControl
         ToolTipService.SetToolTip(button, url);
         button.Click += async (_, _) => await RunAsync(() =>
         {
-            ExternalProgram.OpenWebUrl(url);
+            ShellActions.OpenWebUrl(url);
             return Task.CompletedTask;
         });
         return button;

@@ -1,22 +1,20 @@
-using Rmemu.Platform;
 using Microsoft.Win32;
-using Rmemu.Controls;
 using Rmemu.Methods;
+using Rmemu.Platform;
+using Rmemu.Workspace;
 using System;
 using System.IO;
 using System.Linq;
-using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Text;
 
 internal static partial class Program
 {
-    private static void RunDeletionAndIconRegressions()
+    // Icon extraction and non-executable resource loading belong to the WinUI desktop checks.
+    private static void RunDeletionAndBackupRegressions()
     {
         ShellExDeletionPreservesOppositeRegistration(false);
         ShellExDeletionPreservesOppositeRegistration(true);
         RegistryExportCommitsOnlyVerifiedBackups();
-        ResourceIconMapsLibrariesOnlyAsResources();
         BackupNamesRemovePathsQuotesAndControls();
     }
 
@@ -35,12 +33,24 @@ internal static partial class Program
             key.SetValue("Preserve", new byte[] { 1, 17, 255 }, RegistryValueKind.Binary);
             using(var child = key.CreateSubKey("Child")) child.SetValue("Value", "unselected data");
         }
-        using(var item = new ShellExItem(selectedGuid, selected)) item.DeleteMe();
+        var before = ChangeHistory.CaptureSnapshot(selected);
+        var other = ChangeHistory.CaptureSnapshot(opposite);
+        // Ambiguous pairs are read-only in the workspace. Only exercise the journal's exact-path
+        // deletion primitive here, inside the test subtree. RemovalChecks covers user-facing refusal.
+        var conflict = ShellCatalog.Load("CustomRegPath", Path + @"\" + scenario, default)
+            .Single(row => row.Source.Contains(selected, StringComparison.OrdinalIgnoreCase)
+                && row.Source.Contains(opposite, StringComparison.OrdinalIgnoreCase));
+        Check(!conflict.CanToggle && conflict.Target == null && RegistrationRemoval.Prepare(conflict) == null,
+            scenario + " prevents ambiguous registration removal from the workspace");
+        Check(ChangeHistory.TryDeleteRegistration(scenario, selected, out string error), scenario + " exact-path deletion: " + error);
         using(var key = RegistryEx.GetRegistryKey(selected)) Check(key == null, scenario + " removes the selected registration");
         Check((string)Registry.GetValue(opposite, "", null) == otherGuid.ToString("B")
             && ((byte[])Registry.GetValue(opposite, "Preserve", null)).SequenceEqual(new byte[] { 1, 17, 255 })
             && (string)Registry.GetValue(opposite + @"\Child", "Value", null) == "unselected data",
             scenario + " preserves a same-name opposite registration with another CLSID and its complete data");
+        Check(ChangeHistory.TryUndoLast(out error) && ChangeHistory.SameRuleTemplate(before, ChangeHistory.CaptureSnapshot(selected))
+            && ChangeHistory.SameRuleTemplate(other, ChangeHistory.CaptureSnapshot(opposite)),
+            scenario + " undo restores only the selected registration: " + error);
     }
 
     private static void RegistryExportCommitsOnlyVerifiedBackups()
@@ -80,45 +90,6 @@ internal static partial class Program
                 && exported.Contains("\"Preserve\"=\"registry source remains\"", StringComparison.Ordinal),
                 "successful export replaces the destination with a real registry header, requested key, and source values");
             Check(!Directory.GetFiles(directory, ".rmemu-export-*").Any(), "successful export leaves no staged file");
-        }
-        finally { Directory.Delete(directory, true); }
-    }
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetModuleHandleW")]
-    private static extern IntPtr GetIconFixtureModuleHandle(string moduleName);
-
-    [DllImport("kernel32.dll", EntryPoint = "FreeLibrary")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool FreeIconFixtureModule(IntPtr module);
-
-    private static void ResourceIconMapsLibrariesOnlyAsResources()
-    {
-        string directory = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "Rmemu.Icon-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        try
-        {
-            string fixture = System.IO.Path.Combine(directory, "benign-resource-fixture.dll");
-            File.Copy(System.IO.Path.Combine(Environment.SystemDirectory, "version.dll"), fixture);
-            Check(GetIconFixtureModuleHandle(fixture) == IntPtr.Zero, "benign icon fixture begins outside the executable module list");
-            MethodInfo loader = typeof(ResourceIcon).GetMethod("LoadIconResourceModule", BindingFlags.Static | BindingFlags.NonPublic);
-            Check(loader != null, "icon extraction exposes its resource mapping implementation to behavioral regression coverage");
-            IntPtr module = (IntPtr)loader.Invoke(null, new object[] { fixture });
-            try
-            {
-                Check(module != IntPtr.Zero && (module.ToInt64() & 3) != 0, "icon resource mapping returns a tagged data/image-resource handle");
-                Check(GetIconFixtureModuleHandle(fixture) == IntPtr.Zero, "resource mapping does not register or initialize the benign DLL as executable code");
-            }
-            finally { if(module != IntPtr.Zero) FreeIconFixtureModule(module); }
-            using(var icon = ResourceIcon.GetIcon(fixture, -1)) { }
-            using(var icon = ResourceIcon.GetIcon(fixture, int.MinValue))
-                Check(icon == null, "missing icon resource IDs return no icon");
-            Check(GetIconFixtureModuleHandle(fixture) == IntPtr.Zero, "icon extraction leaves no executable fixture module loaded");
-            string missing = System.IO.Path.Combine(directory, "missing.dll");
-            Check(ResourceIcon.GetIcon(missing, -1) == null, "missing library resource ID returns no icon without reading process resources");
-            Check(ResourceIcon.GetIcon(missing, 0) == null, "missing library icon index returns no icon");
-            string invalid = System.IO.Path.Combine(directory, "invalid.dll");
-            File.WriteAllText(invalid, "This is a benign file, not a PE image.");
-            Check(ResourceIcon.GetIcon(invalid, -1) == null, "invalid resource image returns no icon");
         }
         finally { Directory.Delete(directory, true); }
     }

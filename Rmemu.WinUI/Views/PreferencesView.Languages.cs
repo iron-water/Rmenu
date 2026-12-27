@@ -11,7 +11,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.Storage.Pickers;
 using Rmemu.Methods;
 using Rmemu.Platform;
-using Rmemu.Ui;
 using static Rmemu.WinUI.Texts;
 
 namespace Rmemu.WinUI.Views;
@@ -21,16 +20,6 @@ public sealed partial class PreferencesView
     private sealed record LanguagePack(string Code, string Name, IniReader Text);
 
     private static string Unescape(string value) => value.Replace("\\r", "\r").Replace("\\n", "\n");
-
-    private static bool LanguageFile(string name, out string path)
-    {
-        path = null;
-        if (string.IsNullOrWhiteSpace(name) || !name.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)
-            || !DictionarySafety.TryResolveContainedFile(AppConfig.LangsDir, name, out path)) return false;
-        string code = Path.GetFileNameWithoutExtension(name);
-        return code.Length != 0 && code.Trim() == code && DictionarySafety.IsSafeKeyName(code)
-            && !code.Equals("default", StringComparison.OrdinalIgnoreCase);
-    }
 
     private void BuildLanguages()
     {
@@ -46,13 +35,15 @@ public sealed partial class PreferencesView
             {
                 try
                 {
-                    if (!LanguageFile(Path.GetFileName(file), out string path)) continue;
-                    var text = new IniReader(new StringBuilder(ReadDictionaryFile(path)));
+                    if (!AppConfig.TryLanguageFile(Path.GetFileName(file), out string path)) throw new InvalidDataException(file);
+                    string data = ReadDictionaryFile(path);
+                    if (!UAWebClient.IsValidText(data)) throw new InvalidDataException(file);
+                    var text = new IniReader(new StringBuilder(data));
                     string code = Path.GetFileNameWithoutExtension(path);
                     string name = text.GetValue("General", "Language");
                     packs.Add(new LanguagePack(code, string.IsNullOrWhiteSpace(name) ? code : name, text));
                 }
-                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
                 {
                     failed.Add(Path.GetFileName(file));
                 }
@@ -104,7 +95,7 @@ public sealed partial class PreferencesView
         if (string.IsNullOrWhiteSpace(prompt)) prompt = Pick("重启 Rmemu 后使用新语言。", "Restart Rmemu to use this language.");
         if (!await ConfirmAsync(Pick("切换语言", "Change language"), pack.Name + "\n\n" + prompt,
             Pick("应用并重启", "Apply and restart"))) return;
-        if (pack.Code is not ("default" or "") && (!LanguageFile(pack.Code + ".ini", out string path) || !File.Exists(path)))
+        if (pack.Code is not ("default" or "") && (!AppConfig.TryLanguageFile(pack.Code + ".ini", out string path) || !File.Exists(path)))
             throw new FileNotFoundException(pack.Code + ".ini");
         string code = pack.Code.Equals(CultureInfo.CurrentUICulture.Name, StringComparison.OrdinalIgnoreCase) ? "" : pack.Code;
         EnsureUpdatesIdle();
@@ -117,11 +108,18 @@ public sealed partial class PreferencesView
     private async Task DownloadLanguageAsync()
     {
         using var client = new UAWebClient();
-        var listing = await Task.Run(() => client.GetWebJsonToXml(AppConfig.GithubLangsApi));
+        XmlDocument listing;
+        try { listing = await client.GetWebJsonToXmlAsync(AppConfig.GithubLangsApi); }
+        catch (Exception error)
+        {
+            Report(Pick("无法获取语言列表", "Could not load the language list"), error.Message,
+                InfoBarSeverity.Error, OpenWebCommand(AppConfig.GithubRepo + "/tree/master/languages"));
+            return;
+        }
         if (currentSection != "Languages" || !IsLoaded) return;
         string[] names = listing?.DocumentElement?.ChildNodes.OfType<XmlElement>()
             .Where(item => item["type"]?.InnerText == "file")
-            .Select(item => item["name"]?.InnerText).Where(name => LanguageFile(name, out _))
+            .Select(item => item["name"]?.InnerText).Where(name => AppConfig.TryLanguageFile(name, out _))
             .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
         if (names == null || names.Length == 0)
         {
@@ -135,25 +133,32 @@ public sealed partial class PreferencesView
         var selection = Choice(title, names, initial);
         if (!await ConfirmAsync(title, selection, Pick("下载", "Download")) || selection.SelectedIndex < 0) return;
         string file = names[selection.SelectedIndex];
-        if (!LanguageFile(file, out string path)) throw new InvalidDataException(file);
+        if (!AppConfig.TryLanguageFile(file, out string path)) throw new InvalidDataException(file);
         if (File.Exists(path) && !await ConfirmAsync(Pick("替换已有语言文件？", "Replace this language file?"),
             path, Pick("替换", "Replace"))) return;
         string address = AppConfig.GithubLangsRawDir + "/" + Uri.EscapeDataString(file);
-        string data = await Task.Run(() => client.GetWebString(address));
-        if (currentSection != "Languages" || !IsLoaded) return;
-        bool invalid = string.IsNullOrWhiteSpace(data) || data.Contains('\0') || Encoding.Unicode.GetByteCount(data) + 2 > DictionarySizeLimit;
-        var text = invalid ? null : new IniReader(new StringBuilder(data));
-        string language = text?.GetValue("General", "Language");
-        if (string.IsNullOrWhiteSpace(language))
+        string data;
+        IniReader text;
+        try
         {
-            Report(Pick("语言包下载失败或内容无效", "Language pack unavailable or invalid"), file, InfoBarSeverity.Error, OpenWebCommand(address));
+            data = await client.GetWebStringAsync(address);
+            if (currentSection != "Languages" || !IsLoaded) return;
+            text = Updater.ReadLanguage(data);
+        }
+        catch (Exception error)
+        {
+            Report(Pick("语言包下载失败或内容无效", "Language pack unavailable or invalid"), $"{file}\n{error.Message}",
+                InfoBarSeverity.Error, OpenWebCommand(address));
             return;
         }
+        string language = text.GetValue("General", "Language");
         EnsureUpdatesIdle();
         RejectLink(AppConfig.LangsDir);
         if (File.Exists(path)) RejectLink(path);
-        if (!UAWebClient.WriteDownloadedText(path, data)) throw new InvalidDataException(file);
-        if (ReadDictionaryFile(path) != data) throw ReadbackError();
+        await Task.Run(() =>
+        {
+            if (!UAWebClient.WriteDownloadedText(path, data) || ReadDictionaryFile(path) != data) throw ReadbackError();
+        });
         ShowSection("Languages");
         Report(Pick("已安装语言包", "Language pack installed"), language);
         await ApplyLanguageAsync(new LanguagePack(Path.GetFileNameWithoutExtension(file), language, text));
@@ -161,7 +166,7 @@ public sealed partial class PreferencesView
 
     private Button OpenWebCommand(string address) => Command(Pick("在浏览器中打开", "Open in browser"), () =>
     {
-        ExternalProgram.OpenWebUrl(address);
+        ShellActions.OpenWebUrl(address);
         return Task.CompletedTask;
     });
 
@@ -258,7 +263,7 @@ public sealed partial class PreferencesView
             output.AppendLine();
         }
         string name = Value("General", "Language").Split(' ')[0] + ".ini";
-        if (!LanguageFile(name, out _)) name = "translation.ini";
+        if (!AppConfig.TryLanguageFile(name, out _)) name = "translation.ini";
         await SaveTextAsync(AppConfig.LangsDir, name, output.ToString(), null);
     }
 }

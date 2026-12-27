@@ -147,6 +147,20 @@ internal static class ShellNewChecks
             Check(ChangeHistory.TryUndoLast(out error), "container undo failed " + error);
             using var removed = user.OpenSubKey(".blank");
             Check(removed == null && systemExt.GetValue("") is type, "new container survived undo");
+
+            foreach(string suffix in new[] { ".c", ".html", ".rar", ".rtf", ".xlsx", ".xml", ".zip" })
+            {
+                using var association = user.CreateSubKey(suffix);
+                association.SetValue("", type);
+                var template = Inspect(suffix.ToUpperInvariant());
+                Check(template.TemplateLength > 0 && template.Create(), "embedded template not installed for " + suffix);
+                using(var data = association.OpenSubKey("ShellNew"))
+                    Check(data.GetValue("Data") is byte[] bytes && bytes.Length == template.TemplateLength
+                        && data.GetValue("NullFile") == null, "wrong template image for " + suffix);
+                Check(ChangeHistory.TryUndoLast(out error) && association.SubKeyCount == 0, "binary template undo: " + error);
+                Check(ShellNewRegistration.InspectFixture(suffix, id, false).TemplateLength == 0, "explicit blank file ignored");
+            }
+            Refuses<ArgumentException>(() => Inspect(".reg"), "import template");
         }
         finally { Registry.CurrentUser.DeleteSubKeyTree(fixture, false); }
     }

@@ -297,7 +297,7 @@ internal static class ShellCatalog
                             ReadOnlyReason: AppString.W(conflict ? "BothLocations" : "InvalidClsid"),
                             SearchText: Join(name, file, value, other, alias.SearchText)));
                     }
-                    else AddRegistration(new ShellTarget(path, id), canonical, title, detail, Join(name, file, value, alias.SearchText), iconLocation: file);
+                    else AddRegistration(new ShellTarget(path, id), canonical, title, detail, Join(name, file, value, alias.SearchText), iconLocation: Labels.HandlerIcon(id, file));
                 });
             }
         }
@@ -369,7 +369,7 @@ internal static class ShellCatalog
                             string detail = Join("UWP", identity, BlockPolicy(id), showFilePath ? package.FilePath : null, id.ToString("B"));
                             Add(new MenuEntry("uwp:" + id.ToString("D"), title, detail, package.RegPath,
                                 ReadOnlyReason: AppString.W("PackagedNote"),
-                                SearchText: Join(Labels.FallbackText(id), package.PackageName, package.FilePath, id.ToString("B")), IconLocation: package.FilePath));
+                                SearchText: Join(Labels.FallbackText(id), package.PackageName, package.FilePath, id.ToString("B")), IconLocation: Labels.HandlerIcon(id, package.FilePath)));
                         });
                     }
                 });
