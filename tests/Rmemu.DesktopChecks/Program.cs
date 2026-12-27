@@ -364,18 +364,31 @@ internal static class Program
         lockType.GetProperty("AppPath")!.SetValue(record, @"C:\Program Files\Quark\ShellExt.dll");
         lockType.GetProperty("CreatedUtc")!.SetValue(record, DateTimeOffset.Now);
         ((System.Collections.IList)locks).Add(record);
-        guard.GetType().GetMethod("SetStatus", Members)!.Invoke(guard, new object[] { true, (DateTimeOffset?)DateTimeOffset.Now, 1 });
-        guard.GetType().GetMethod("SetChanges", Members)!.Invoke(guard, new object[] { changes });
-        guard.GetType().GetMethod("SetLocks", Members)!.Invoke(guard, new object[] { locks });
-        await Settle();
-        Capture(form, FluentTheme.Mode, "desktop", "guard-fixture", null);
-        if(Field(guard, "locksHost") is Control locksHost && (!locksHost.Visible || locksHost.Height <= 0))
-            AddIssue("error", "guard-locks-not-visible", context, "The blocked-apps panel did not become visible after SetLocks.");
-        if(Field(guard, "locksRows") is Control locksRows && locksRows.Controls.Count != 1)
-            AddIssue("error", "guard-locks-row-count", context, $"Expected one blocked-app row, found {locksRows.Controls.Count}.");
-        if(Field(guard, "rows") is Control changeRows && changeRows.Controls.Count != 1)
-            AddIssue("error", "guard-change-row-count", context, $"Expected one change row, found {changeRows.Controls.Count}.");
-        else Console.WriteLine("PASS guard-view-fixture-rendered");
+        // A 30-second GuardTick can replace both synthetic lists with the isolated profile's empty
+        // state while Settle pumps messages. Pause only this form's polling during the fixture.
+        var polling = Field(form, "guardTimer") as System.Windows.Forms.Timer
+            ?? throw new MissingFieldException(form.GetType().FullName, "guardTimer");
+        bool resume = polling.Enabled;
+        polling.Stop();
+        try
+        {
+            guard.GetType().GetMethod("SetStatus", Members)!.Invoke(guard, new object[] { true, (DateTimeOffset?)DateTimeOffset.Now, 1 });
+            guard.GetType().GetMethod("SetChanges", Members)!.Invoke(guard, new object[] { changes });
+            guard.GetType().GetMethod("SetLocks", Members)!.Invoke(guard, new object[] { locks });
+            await Settle();
+            Capture(form, FluentTheme.Mode, "desktop", "guard-fixture", null);
+            if(Field(guard, "locksHost") is not Control { Visible: true, Height: > 0 })
+                AddIssue("error", "guard-locks-not-visible", context, "The blocked-apps panel did not become visible after SetLocks.");
+            int? lockCount = (Field(guard, "locksRows") as Control)?.Controls.Count;
+            int? changeCount = (Field(guard, "rows") as Control)?.Controls.Count;
+            if(lockCount != 1)
+                AddIssue("error", "guard-locks-row-count", context, $"Expected one blocked-app row, found {lockCount?.ToString() ?? "no panel"}.");
+            if(changeCount != 1)
+                AddIssue("error", "guard-change-row-count", context, $"Expected one change row, found {changeCount?.ToString() ?? "no panel"}.");
+            if(!Report.Issues.Any(issue => issue.Context == context && issue.Severity == "error"))
+                Console.WriteLine("PASS guard-view-fixture-rendered");
+        }
+        finally { if(resume) polling.Start(); }
     }
 
     private static List<Route> ReadRoutes(Type type)
