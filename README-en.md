@@ -25,4 +25,4 @@ Package manifests and `ExplorerCommandHandler` registrations identify potential 
 
 Settings use a writable adjacent `Config` or `%AppData%\Rmemu\Config`. Elevated operations have a separate protected recovery store. Update checks can refresh dictionaries and installed languages and display release information. The app never replaces its own executables.
 
-License: APACHE2.0NC-1.0 — see [LICENSE](LICENSE) (https://github.com/tacticodotai/apache2.0nc). Repository: <https://github.com/iron-water/Rmenu>.
+[Project repository](https://github.com/iron-water/Rmenu)

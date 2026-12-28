@@ -67,7 +67,7 @@ try {
         'Rmemu.pri', 'App.xbf', 'MainWindow.xbf',
         'Config\Languages\zh-CN.ini', 'Config\Languages\en-US.ini', 'Config\Dictionaries\Web\GuidInfosDic.ini',
         'Config\Dictionaries\Web\UwpModeItemsDic.xml', 'Config\Dictionaries\Web\EnhanceMenusDic.xml',
-        'Config\Dictionaries\Web\DetailedEditDic.xml', 'README.md', 'README-en.md', 'build\README.md', 'LICENSE'
+        'Config\Dictionaries\Web\DetailedEditDic.xml', 'README.md', 'README-en.md', 'build\README.md'
     )) {
         Assert-PublishedFile $payload $file
     }

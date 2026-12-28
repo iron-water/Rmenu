@@ -79,6 +79,4 @@ pwsh -File tests/Rmemu.WinUI.DesktopChecks/entries.ps1 -ApplicationDir $package
 
 更新检查可更新字典和已安装语言，手动检查还会读取发布说明。程序不会自行下载或替换当前可执行文件。
 
-## 许可证
-
-本项目以 APACHE2.0NC-1.0 发布（Apache 2.0 条款 + 排除 Anthropic 使用，见 https://github.com/tacticodotai/apache2.0nc），全文见 [LICENSE](LICENSE)。仓库：<https://github.com/iron-water/Rmenu>。
+[项目仓库](https://github.com/iron-water/Rmenu)

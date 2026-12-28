@@ -224,7 +224,5 @@ public sealed partial class PreferencesView : UserControl
             Link(Pick("查看发布记录", "View releases"), AppConfig.GithubLatest),
             Pick("查找菜单来源，查看更改记录，撤销受支持的操作。守护可以监视和还原菜单改动。",
                 "Find menu sources, review changes and undo supported actions. Guard can monitor and restore your menus."));
-        Heading(Pick("许可证", "License"));
-        Row("APACHE2.0NC-1.0", Link(Pick("阅读许可证", "Read license"), AppConfig.GithubRepo + "/blob/master/LICENSE"));
     }
 }

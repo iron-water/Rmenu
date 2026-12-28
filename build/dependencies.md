@@ -44,4 +44,4 @@
 
 执行 `pwsh build/audit-dependencies.ps1 -Package <新包目录> -Report <报告文件>`。还原资产、项目边界、许可文件或 URL、运行时与禁用文件任一不符即失败。JSON 记录解析版本和 NuGet 内容摘要，不上传本机路径。维护者变更包时应复核表格和清单。另运行 `dotnet package list --project Rmemu.sln --include-transitive --vulnerable --format json` 查询所配置源当时的已知公告；无匹配公告不是安全证明，亦不能涵盖 Windows 系统组件。
 
-NuGet 包不是全部 MIT 许可。Windows App SDK、WebView2 及构建工具需分别按实际还原包的 Microsoft 条款、SDK 许可链接和随附第三方通知处理。保留 .NET 运行时许可与第三方通知。仓库 `LICENSE` 只说明本项目许可，不能替代依赖的再分发条款。该检查只核对元数据存在，不作法律兼容性结论。
+NuGet 包不是全部 MIT 许可。Windows App SDK、WebView2 及构建工具需分别按实际还原包的 Microsoft 条款、SDK 许可链接和随附第三方通知处理。保留 .NET 运行时许可与第三方通知。该检查只核对元数据存在，不作法律兼容性结论。
